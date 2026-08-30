@@ -1,0 +1,949 @@
+<!doctype html>
+<html lang="en" data-theme="parchment">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PROTOTYPE — Andor Battle Simulator layout (rev 2)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600&family=EB+Garamond&display=swap" rel="stylesheet">
+<!--
+  THROWAWAY PROTOTYPE — rev 2, after the first round of feedback. No engine, all numbers fake.
+  ?variant=A|B|C  ·  C is the one being developed; A and B are kept only as the comparison
+  that produced the decisions (interactive track, one-thing-at-a-time, left rail).
+-->
+<style>
+/* ---------- tokens ---------- */
+:root{
+  --parchment:#f3e7cf; --parchment-2:#e9d9b6; --parchment-3:#dcc79c;
+  --ink:#241a11; --ink-soft:#5a4732; --ink-faint:#7d6845;
+  --rule:#bda681; --rule-strong:#8d754f;
+  --wax:#8c2f22; --wax-soft:#b8543f;
+  --gold:#8a6420; --moss:#425c30;
+  --panel:rgba(255,252,244,.55); --panel-2:rgba(255,252,244,.30);
+  --shadow:0 1px 0 rgba(255,255,255,.5), 0 2px 8px rgba(60,40,20,.16);
+  --band-lo:#d9e6cf; --band-mid:#f0e2b8; --band-hi:#f0cfc2;
+}
+html[data-theme="leather"]{
+  --parchment:#221a13; --parchment-2:#2e2418; --parchment-3:#3a2e1f;
+  --ink:#f6ecd6; --ink-soft:#d6c5a4; --ink-faint:#ab9a7b;
+  --rule:#6a553a; --rule-strong:#9c8154;
+  --wax:#e07253; --wax-soft:#ef9a7c;
+  --gold:#e0b45e; --moss:#9ec281;
+  --panel:rgba(255,240,210,.06); --panel-2:rgba(255,240,210,.035);
+  --shadow:0 1px 0 rgba(255,255,255,.05), 0 2px 10px rgba(0,0,0,.5);
+  --band-lo:#3a4a31; --band-mid:#4d4126; --band-hi:#55352a;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+html{font-size:18px}
+body{
+  font-family:"EB Garamond",Georgia,"Times New Roman",serif;
+  color:var(--ink); background:var(--parchment);
+  font-size:1rem; line-height:1.4;
+}
+body::before{
+  content:""; position:fixed; inset:0; pointer-events:none; z-index:0; opacity:.5;
+  background:
+    radial-gradient(120% 80% at 15% 0%, rgba(255,255,255,.35), transparent 60%),
+    radial-gradient(90% 70% at 90% 100%, rgba(140,100,50,.18), transparent 60%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='.28'/%3E%3C/svg%3E");
+  mix-blend-mode:multiply;
+}
+html[data-theme="leather"] body::before{mix-blend-mode:screen;opacity:.16}
+h1,h2,h3,h4,.display{font-family:Cinzel,"Palatino Linotype",Georgia,serif;font-weight:600;letter-spacing:.02em;margin:0}
+button,input,select{font:inherit;color:inherit}
+.mono{font-variant-numeric:tabular-nums}
+
+/* ---------- atoms ---------- */
+.panel{background:var(--panel);border:1px solid var(--rule);border-radius:3px;box-shadow:var(--shadow);position:relative}
+.panel-h{display:flex;align-items:baseline;gap:.5rem;padding:.45rem .65rem;border-bottom:1px solid var(--rule);background:var(--panel-2)}
+.panel-h h3{font-size:1.05rem}
+.hint{color:var(--ink-soft);font-size:.85rem}
+.rule{height:1px;background:var(--rule);opacity:.6;margin:.55rem 0}
+.btn{background:var(--panel-2);border:1px solid var(--rule-strong);border-radius:2px;padding:.3rem .7rem;cursor:pointer}
+.btn:hover{background:var(--parchment-2)}
+.btn.primary{background:var(--wax);color:#fdf6e6;border-color:var(--wax);font-family:Cinzel,Georgia,serif}
+html[data-theme="leather"] .btn.primary{color:#1b140e}
+.btn.sm{padding:.15rem .5rem;font-size:.9rem}
+.seg{display:inline-flex;border:1px solid var(--rule-strong);border-radius:2px;overflow:hidden}
+.seg button{background:transparent;border:0;padding:.35rem .8rem;cursor:pointer;font-family:Cinzel,Georgia,serif;font-size:.9rem}
+.seg button[aria-pressed="true"]{background:var(--wax);color:#fdf6e6}
+html[data-theme="leather"] .seg button[aria-pressed="true"]{color:#1b140e}
+.vseg{display:flex;flex-direction:column;border:1px solid var(--rule-strong);border-radius:2px;overflow:hidden}
+.vseg button{background:transparent;border:0;border-bottom:1px solid var(--rule);padding:.4rem .6rem;text-align:left;cursor:pointer;font-family:Cinzel,Georgia,serif;font-size:.92rem}
+.vseg button:last-child{border-bottom:0}
+.vseg button[aria-pressed="true"]{background:var(--wax);color:#fdf6e6}
+html[data-theme="leather"] .vseg button[aria-pressed="true"]{color:#1b140e}
+.chip{border:1px solid var(--rule);border-radius:999px;padding:.05rem .55rem;font-size:.85rem;background:var(--panel-2)}
+.warn{color:var(--wax);font-size:.88rem}
+.inert{border-style:dashed}
+label.f{display:flex;flex-direction:column;align-items:flex-start;gap:.15rem;font-size:.85rem;color:var(--ink-soft)}
+input[type=text],select{background:rgba(255,255,255,.35);border:1px solid var(--rule);border-radius:2px;padding:.25rem .4rem}
+label.f select,label.f input[type=text]{width:auto;max-width:100%}
+select{max-width:14rem}
+html[data-theme="leather"] input[type=text],html[data-theme="leather"] select{background:rgba(0,0,0,.28)}
+.row{display:flex;gap:.55rem;align-items:center;flex-wrap:wrap}
+.grow{flex:1}
+.blk{display:block;margin-top:.5rem}
+.sub{font-family:Cinzel,Georgia,serif;font-size:.95rem;color:var(--wax);margin:1rem 0 .4rem;padding-bottom:.15rem;border-bottom:1px solid var(--rule)}
+.sub:first-child{margin-top:0}
+.mod{color:var(--wax);font-weight:700}
+
+/* help affordance */
+.help{display:inline-flex;align-items:center;justify-content:center;width:1.15rem;height:1.15rem;border-radius:999px;
+      border:1px solid var(--rule-strong);background:var(--panel-2);color:var(--ink-soft);font-size:.72rem;cursor:pointer;
+      line-height:1;padding:0;flex:0 0 auto}
+.help:hover{background:var(--gold);color:#fff}
+.helpwrap{position:fixed;inset:0;background:rgba(20,12,4,.45);z-index:60;display:flex;align-items:center;justify-content:center;padding:1rem}
+.helpbox{max-width:26rem;background:var(--parchment);border:1px solid var(--rule-strong);box-shadow:0 10px 40px rgba(0,0,0,.35);padding:.9rem 1rem;border-radius:3px}
+.helpbox h3{color:var(--wax);margin-bottom:.35rem}
+.helpbox{max-height:80vh;overflow:auto}
+
+/* NumberField */
+.nf{display:inline-flex;align-items:stretch;border:1px solid var(--rule-strong);border-radius:2px;overflow:hidden}
+.nf button{width:2.1rem;background:var(--panel-2);border:0;cursor:pointer;font-size:1.1rem;line-height:1}
+.nf button:hover{background:var(--parchment-3)}
+.nf input{min-width:3ch;text-align:center;border:0;border-left:1px solid var(--rule);border-right:1px solid var(--rule);background:transparent;padding:.25rem 0}
+
+/* ---- track widget ---- */
+.track{user-select:none}
+.track.strip{display:flex;gap:1px}
+.track.strip .cell{flex:1;min-width:0;font-size:.66rem;padding:.34rem 0 .22rem}
+.track.grid{display:grid;gap:3px}
+/* seven per row: the rows break after 7 and 14, exactly like the printed board */
+.track.grid.w20,.track.grid.w14{grid-template-columns:repeat(7,1fr)}
+.track.grid .cell{font-size:.95rem;padding:.62rem 0}
+.track .cell{text-align:center;background:var(--band-mid);border:1px solid transparent;cursor:pointer;color:var(--ink-soft);border-radius:2px}
+.track .cell.lo{background:var(--band-lo)} .track .cell.hi{background:var(--band-hi)}
+/* no "already passed" treatment: every cell reads the same, only the current one is marked */
+.track .cell.on{background:var(--wax);color:#fdf6e6;font-weight:700;box-shadow:0 0 0 2px var(--wax)}
+html[data-theme="leather"] .track .cell.on{color:#1b140e}
+.track.readout .cell{cursor:default}
+.trackwrap{display:flex;flex-direction:column;gap:.25rem}
+.tracklabel{display:flex;justify-content:space-between;align-items:baseline;gap:.5rem;font-size:.9rem;color:var(--ink-soft)}
+.tracklabel b{color:var(--ink)}
+.bandkey{display:flex;gap:.6rem;font-size:.78rem;color:var(--ink-faint)}
+.bandkey i{font-style:normal}
+.dieband{font-size:.85rem;color:var(--ink-soft)}
+.meter{height:.55rem;border:1px solid var(--rule);display:flex;gap:1px;background:var(--panel-2)}
+.meter i{flex:1;background:var(--band-mid)} .meter i.lo{background:var(--band-lo)} .meter i.hi{background:var(--band-hi)}
+.meter i.on{background:var(--wax)}
+
+/* items */
+.items{display:flex;gap:.35rem;flex-wrap:wrap;align-items:center}
+.item{display:inline-flex;align-items:center;gap:.3rem;border:1px solid var(--rule);border-radius:3px;padding:.22rem .45rem;
+      font-size:.9rem;background:var(--panel-2);cursor:pointer}
+.item .em{font-size:1.05rem;line-height:1}
+.item.off{opacity:.45}
+.item .pips{letter-spacing:-.05em;color:var(--wax);font-size:.95rem}
+.item .lock{font-size:.9rem;opacity:.45}
+.item.locked{border-color:var(--wax)}
+.item.locked .lock{opacity:1}
+.legend{font-size:.82rem;color:var(--ink-faint);margin-top:.3rem;display:flex;gap:.7rem;flex-wrap:wrap}
+.notes{margin-top:.35rem;display:flex;flex-direction:column;gap:.15rem}
+.note{font-size:.86rem;padding:.15rem .45rem;border-left:3px solid var(--rule-strong);background:var(--panel-2)}
+.note.w{border-left-color:var(--wax);color:var(--wax)}
+
+/* results */
+.win{font-family:Cinzel,Georgia,serif;font-size:3rem;line-height:1;color:var(--wax)}
+.ci{color:var(--ink-soft);font-size:.88rem}
+.bars{display:flex;flex-direction:column;gap:.28rem;font-size:.88rem}
+.bar{display:grid;grid-template-columns:8.8rem 1fr 3.4rem;gap:.4rem;align-items:center}
+.bar .t{height:.7rem;background:var(--panel-2);border:1px solid var(--rule)}
+.bar .t i{display:block;height:100%;background:var(--rule-strong)}
+.bar.wonly .t i{background:var(--moss)}
+table.stats{width:100%;border-collapse:collapse;font-size:.88rem}
+table.stats th,table.stats td{text-align:right;padding:.22rem .3rem;border-bottom:1px solid var(--rule)}
+table.stats th:first-child,table.stats td:first-child{text-align:left}
+table.stats th{font-family:Cinzel,Georgia,serif;font-size:.78rem;color:var(--ink-soft);font-weight:600}
+.histwrap{margin-top:.2rem}
+.hist{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;align-items:end;gap:2px;height:3.6rem}
+.hist i{background:var(--rule-strong);opacity:.85;min-height:1px}
+.hist i.md{background:var(--wax)}
+.histx{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:2px;font-size:.62rem;color:var(--ink-faint);text-align:center;margin-top:.1rem}
+.histx span{overflow:hidden}
+details>summary{cursor:pointer;font-size:.9rem;color:var(--ink-soft)}
+
+/* dice */
+.dice{font-size:1.35rem;letter-spacing:.1em}
+.dice span{display:inline-block}
+@keyframes tumble{50%{transform:translateY(-4px) rotate(14deg)}}
+.rolling .dice span{animation:tumble .42s infinite}
+.rolling .dice span:nth-child(2){animation-delay:.14s}
+.rolling .dice span:nth-child(3){animation-delay:.28s}
+
+/* history */
+.verline{padding:.35rem .55rem;font-size:.82rem;color:var(--ink-soft);border-bottom:1px solid var(--rule);display:flex;gap:.5rem;align-items:center}
+.hist-entry{display:grid;grid-template-columns:1fr auto;gap:.2rem .5rem;padding:.45rem .55rem;border-bottom:1px solid var(--rule);font-size:.9rem;cursor:pointer}
+.hist-entry:hover{background:var(--panel-2)}
+.hist-entry.live{border-left:3px solid var(--wax);background:var(--panel-2)}
+.hist-entry .meta{color:var(--ink-faint);font-size:.8rem;grid-column:1/-1}
+
+/* ---------- frame + chrome ---------- */
+#frame{container-type:inline-size;container-name:app;margin:0 auto;min-height:100vh;position:relative;z-index:1;
+       border-left:1px solid transparent;border-right:1px solid transparent;transition:max-width .15s}
+#frame.framed{border-color:var(--rule);box-shadow:0 0 0 1px var(--rule), 0 0 40px rgba(0,0,0,.15)}
+#bar{position:fixed;left:50%;transform:translateX(-50%);bottom:12px;z-index:70;display:flex;gap:.4rem;align-items:center;
+     background:#141414;color:#eee;border-radius:999px;padding:.35rem .5rem;font:13px/1.2 ui-monospace,Menlo,monospace;box-shadow:0 6px 20px rgba(0,0,0,.4)}
+#bar button{background:#2b2b2b;color:#eee;border:1px solid #444;border-radius:999px;padding:.25rem .55rem;cursor:pointer;font:inherit}
+#bar button[aria-pressed="true"]{background:#e0a63c;color:#111;border-color:#e0a63c}
+#bar .name{padding:0 .4rem;white-space:nowrap}
+#bar .sep{width:1px;height:18px;background:#444;margin:0 .2rem}
+</style>
+</head>
+<body>
+<div id="frame"><div id="app"></div></div>
+<div id="help"></div>
+
+<div id="bar">
+  <button id="prev" title="previous variant (←)">◀</button>
+  <span class="name" id="vname">C</span>
+  <button id="next" title="next variant (→)">▶</button>
+  <span class="sep"></span>
+  <button data-w="390">390</button>
+  <button data-w="768">768</button>
+  <button data-w="1440">1440</button>
+  <button data-w="0">full</button>
+  <span class="sep"></span>
+  <button id="theme">☾ leather</button>
+</div>
+
+<script>
+/* ===================== fake state ===================== */
+const APP_VERSION='0.4.0';
+const HERO = {
+  warrior:{name:'Warrior', em:'⚔️', rows:[2,3,4], helm:true,  flip:false, oneAtATime:false},
+  archer: {name:'Archer',  em:'🏹', rows:[3,4,5], helm:false, flip:false, oneAtATime:true},
+  dwarf:  {name:'Dwarf',   em:'⛏️', rows:[1,2,3], helm:true,  flip:false, oneAtATime:false},
+  wizard: {name:'Wizard',  em:'🪄', rows:[1,1,1], helm:false, flip:true,  oneAtATime:false},
+};
+const S = {
+  /* the detail starts folded everywhere: config is what you are touching, and the headline
+     win chance stays visible above it. The wide layout unfolds it again in CSS. */
+  variant:'C', mode:'odds', running:false, drawer:false, sel:{k:'warrior'},
+  detail:false, help:null,
+  histFull:false, textSize:'m',
+  order:['warrior','archer','dwarf','wizard'],
+  heroes:{
+    warrior:{in:true, wp:14, str:6, hours:5, overtime:2, retreat:4, helm:true, runes:false, brew:2, shield:2, locks:{brew:false,herb:true,shield:false}, tmp:{str:0,wp:0}},
+    archer: {in:true, wp:9,  str:5, hours:6, overtime:1, retreat:3, helm:true, runes:false, brew:0, shield:0, locks:{brew:false,herb:false,shield:false}, tmp:{str:0,wp:0}},
+    dwarf:  {in:true, wp:6,  str:8, hours:4, overtime:0, retreat:3, helm:false,runes:true,  brew:1, shield:1, locks:{brew:false,herb:false,shield:true}, tmp:{str:2,wp:0}},
+    wizard: {in:false,wp:11, str:3, hours:7, overtime:0, retreat:2, helm:false,runes:false, brew:0, shield:0, locks:{brew:false,herb:false,shield:false}, tmp:{str:0,wp:0}},
+  },
+  /* the three herb tokens that exist in the whole game, each held by at most one hero */
+  herbs:{h3:'archer', h4a:'warrior', h4b:null},
+  herbLocks:{h3:false, h4a:true, h4b:false},
+  play:{round:3, next:'archer'},
+  creature:{preset:'troll', name:'Troll', str:8, unit:'willpower', hp:10, die:'d6', counts:[2,3,3], note:''},
+  group:{thorald:true, dwarves:false, players:3},
+  run:{difficulty:'brown', itemsPolicy:'auto', shieldThreshold:5, brewThreshold:3,
+       count:10000, debounce:400, advWizard:true, advProjected:true, seed:'k3f9zq'},
+};
+const HERBS = {h3:{bonus:3,label:'Herb +3'}, h4a:{bonus:4,label:'Herb +4 (first)'}, h4b:{bonus:4,label:'Herb +4 (second)'}};
+const heldHerbs = k => Object.keys(HERBS).filter(t=>S.herbs[t]===k);
+const R = {
+  win:62.4, shares:{won:62.4, wonCi:1.0, defeated:21.1, defeatedCi:0.8, withdrew:15.9, withdrewCi:0.7, aborted:0.6, abortedCi:0.15},
+  heroes:{warrior:{ko:18.2,koCi:.8,wp:6.4,wpCi:.3,str:0.21,strCi:.02}, archer:{ko:31.5,koCi:.9,wp:3.1,wpCi:.2,str:0.34,strCi:.02},
+          dwarf:{ko:44.0,koCi:1.0,wp:2.2,wpCi:.2,str:0.47,strCi:.03}, wizard:{ko:null}},
+  rounds:[0,2,7,14,19,17,13,9,6,4,3,2,1,1,1,0,0,0,0,1], median:5, n:10000,
+};
+const HISTORY = [
+  {live:true, name:'Live battle', mode:'play', when:'now', seed:'k3f9zq', note:'round 3 · awaiting archer'},
+  {name:'Troll before the herb', mode:'odds', when:'today 18:12', seed:'p2m4xx', note:'win 62.4 % · 10 000'},
+  {name:null, mode:'autopilot', when:'today 17:58', seed:'a9k1ld', note:'autosave · round 5'},
+  {name:'Dragon, 4 players', mode:'odds', when:'yesterday', seed:'zz0q71', note:'win 11.8 % · 100 000', old:'0.3.1'},
+];
+const MODES = {odds:'Odds', autopilot:'Autopilot', play:'Play'};
+const DIFFICULTY = {green:'green (easy)', brown:'brown (normal)'};
+
+/* ---- the help catalogue: what a player who does not know Andor needs told ---- */
+const HELP = {
+  willpower:['Willpower','A hero\'s life. Losing a round costs willpower equal to the difference. At 0 he is knocked out: he leaves the fight, loses one strength point and is set back to 3 willpower afterwards. Heroes never die.<br><br>The track matters beyond the number: <b>1–7</b>, <b>8–14</b> and <b>15–20</b> are the three bands that decide how many dice the hero rolls.<br><br>A bold <b>+2</b> beside the number is this round\'s modifier — a free adjustment for an item or effect this app does not model, cleared at the end of the round. It acts as a buffer (the round\'s loss eats it first) and it counts for the dice: a hero at 7 with +1 rolls as if he were at 8.'],
+  strength:['Strength','Added to every roll this hero makes. The board tracks 1–14; a medicinal herb can push him above that for one round.<br><br>A bold <b>+2</b> beside the number is this round\'s modifier — a free adjustment for an item or effect this app does not model, cleared at the end of the round.'],
+  dicerow:['Dice per band','Each hero board prints three die counts, one per willpower band. Moving between bands is the only thing that changes how many dice a hero rolls.'],
+  helm:['⛑️ Helm','Permanent, never used up. Its bearer may add his second-highest die again — but a helm and a witch\'s brew cannot both be used on the same roll. It does nothing at all for the archer or the wizard.'],
+  runes:['🔮 Rune stones','Permanent. The bearer rolls one large black die (average 8.67) instead of his usual dice. Chosen fresh at the start of every round.'],
+  brew:['🧪 Witch\'s brew','Two half portions. One portion doubles the hero\'s die value for this round. Cannot be combined with the helm on the same roll.'],
+  shield:['🛡️ Shield','Up to two uses. Raised after the loss is known, it prevents this round\'s willpower loss — but only for the hero who raised it, and one use does one job.'],
+  herb:['🌿 Medicinal herb','Three tokens exist in the whole game: one worth +3 and two worth +4. Each is single-use and adds to <b>strength</b>, not to the die. A hero may eat at most one per round.'],
+  lock:['🔒 Item lock','Forbids the auto-policy to spend this item — "we are saving it for the next fight". It binds Odds and Autopilot only; in Play you decide every time anyway.'],
+  hours:['Hours','Each round of fighting costs one hour. A hero out of hours must leave the battle.'],
+  overtime:['Overtime','Extra hours a hero may spend past his normal limit, each paid for in willpower at the start of the round.'],
+  retreat:['Retreat threshold','The willpower at which this hero walks away before a round rather than risk a knock-out.'],
+  round:['Round number','Which round of this battle you are in. Set it when the table has run ahead of the app — you fought a round with real dice and want to carry on here.'],
+  nextHero:['Rolling next','Which hero rolls next in this round. Heroes roll in the order you set, but if the table did it differently, point the app at the right hero rather than replaying the round.'],
+  modifier:['The +/− beside a value','A free adjustment to this hero\'s strength or willpower for <b>one round only</b>, cleared afterwards. It exists so an item or effect this app does not model can still be played at the table.<br><br>The willpower one acts as a buffer: the round\'s loss eats it before it touches his real willpower. It also counts for the dice — a hero at 7 with +1 rolls as if he were at 8.'],
+  strlost:['Strength lost','How many strength points this hero loses on average across a whole fight. A knock-out costs one point permanently (never below 1), so this is the cost that does not heal when the fight ends.'],
+  fights:['Fights per run','How many battles are simulated to produce these numbers. More fights means narrower intervals and a longer wait: 1 000 is a rough look, 10 000 the everyday setting, 100 000 for splitting hairs between two close configurations.'],
+  debounce:['Auto-run delay','How long the app waits after you change something before re-running by itself. Set it to 0 to re-run instantly, or turn it off and use the Run button only.'],
+  advWizard:['Wizard-flip hint','In Play, shows what the auto-policy would do when the wizard may flip a die — without doing it for you.'],
+  advProjected:['Projected battle value','In Play, shows what the heroes\' battle value is expected to come to this round: what is already committed plus the exact average of the dice still to roll. It is what you weigh a brew or a herb against. It never predicts the creature\'s roll.'],
+  tempmod:['Temporary modifier','A free +/− on strength and willpower for one round, cleared afterwards. It exists so an item or effect this app does not model can still be played at the table. The willpower half acts as a buffer: the round\'s loss eats it first.'],
+  allies:['Allies','Prince Thorald and the shield dwarves each add <b>+4 to the group\'s battle value</b> — not to any one hero. They are never lost, however the fight goes.'],
+  players:['Player count','Only used to fill in the strength printed on the legend cards for the tower skral and the dragon. It defaults to the number of heroes, clamped to 2–4, and can be set independently.'],
+  difficulty:['Difficulty','Which legend card is in play — green (easy) or brown (normal). With the player count it selects the tower skral\'s and the dragon\'s strength.'],
+  dicetable:['Dice table','How many dice of which type the creature rolls in each of its three willpower bands. An empty band is one its board does not print.'],
+  itemsPolicy:['Items policy','How freely the auto-policy spends brew, herb and shield. <b>auto</b> spends only what closes the gap to the creature\'s expected value; <b>always</b> spends whenever it helps; <b>never</b> keeps everything. Per-hero locks beat all three.'],
+  shieldT:['Shield threshold','The auto-policy raises a shield when the loss would knock the hero out, or costs at least this much willpower.'],
+  brewT:['Brew threshold','How far behind the group must be before the auto-policy spends half a brew.'],
+  ci:['Confidence interval','These numbers come from simulating many fights, so they carry sampling error. The interval is where the true value sits with 95 % confidence — it narrows as the run goes on. Numbers computed exactly (an expected die value, say) never carry one.'],
+  ko:['Knock-out chance','The share of simulated fights in which this hero was knocked out. Heroes cannot die, so this is a cost, not a casualty.'],
+  wpleft:['Willpower left','Averaged only over the fights he survived — the 3 willpower a knocked-out hero is restored to would say nothing about how the fight went.'],
+  aborted:['Aborted fights','Fights that hit the 20-round safety limit without ending. A configuration that produces many of them genuinely never resolves; the example fight number opens one.'],
+  seed:['Seed','The handle for this exact battle. Same seed, same dice — write it down and the fight can be replayed. A run holds its seed across edits so two configurations are compared on identical dice.'],
+  advisory:['Advisories','Optional hints shown in Play: what the auto-policy would do here, and the projected battle value you are deciding against. Off by default — they never decide for you.'],
+  rounds:['Round distribution','How many rounds the fights took. It is what tells you whether your hours and overtime are enough.'],
+};
+const band = v => v<=7?0:(v<=14?1:2);
+const eff = h => h.wp + h.tmp.wp;
+const dice = k => HERO[k].rows[band(eff(S.heroes[k]))];
+const pips = (n,max) => '●'.repeat(n)+'○'.repeat(Math.max(0,max-n));
+const hb = (key,label) => `<button class="help" data-act="help" data-k="${key}" title="${label||'explain'}">?</button>`;
+
+/* ===================== shared bits ===================== */
+function runbar(){
+  /* one trailing button, never two: Stop while a run is in flight, History otherwise */
+  return `<div class="row ${S.running?'rolling':''}">
+    <button class="btn primary" data-act="run">${S.mode==='odds'?'Run':'Step round'}</button>
+    ${S.running?`<span class="dice"><span>⚂</span><span>⚄</span><span>⚀</span></span>`:''}
+    <span class="hint">${S.running ? `${(R.n*0.34)|0} of ${S.run.count.toLocaleString()}`
+      : S.mode==='play' ? `round ${S.play.round} · ${HERO[S.play.next].name} next`
+      : `${S.run.count.toLocaleString()} fights`}</span>
+    <span class="grow"></span>
+    ${S.running?`<button class="btn sm" data-act="stop">Stop</button>`
+               :`<button class="btn sm" data-act="drawer">History</button>`}
+  </div>`;
+}
+function itemRow(k,h){
+  const lock=(key)=>`<span class="lock" data-act="lock" data-h="${k}" data-i="${key}">${h.locks[key]?'🔒':'🔓'}</span>`;
+  const inertHelm = h.helm && !HERO[k].helm;
+  const held = heldHerbs(k);
+  const it=[
+    `<span class="item ${h.helm?'':'off'} ${inertHelm?'inert':''}" data-act="toggle" data-h="${k}" data-i="helm"><b class="em">⛑️</b> Helm ${hb('helm')}</span>`,
+    `<span class="item ${h.runes?'':'off'}" data-act="toggle" data-h="${k}" data-i="runes"><b class="em">🔮</b> Rune stones ${hb('runes')}</span>`,
+    `<span class="item ${h.brew?'':'off'} ${h.locks.brew?'locked':''}" data-act="cycle" data-h="${k}" data-i="brew"><b class="em">🧪</b> Brew <b class="pips">${pips(h.brew,2)}</b>${lock('brew')} ${hb('brew')}</span>`,
+    `<span class="item ${h.shield?'':'off'} ${h.locks.shield?'locked':''}" data-act="cycle" data-h="${k}" data-i="shield"><b class="em">🛡️</b> Shield <b class="pips">${pips(h.shield,2)}</b>${lock('shield')} ${hb('shield')}</span>`,
+  ];
+  /* the three herb tokens get their own row: a hero may hold more than one, and each locks separately */
+  const herbs = Object.entries(HERBS).map(([t,def])=>{
+    const holder=S.herbs[t], mine=holder===k;
+    return `<span class="item ${mine?'':'off'} ${mine&&S.herbLocks[t]?'locked':''}" data-act="herbtoken" data-h="${k}" data-t="${t}">
+      <b class="em">🌿</b> ${def.label}${!mine&&holder?` <span class="hint">— ${HERO[holder].name}</span>`:''}
+      ${mine?`<span class="lock" data-act="herblock" data-t="${t}">${S.herbLocks[t]?'🔒':'🔓'}</span>`:''}</span>`;
+  }).join('');
+  const notes=[];
+  if(inertHelm) notes.push(`<div class="note w">⚠ The helm does nothing for the ${HERO[k].name.toLowerCase()} — legal to carry, but it will never be used.</div>`);
+  const lockedHerbs = held.filter(t=>S.herbLocks[t]);
+  if(lockedHerbs.length) notes.push(`<div class="note">🔒 ${lockedHerbs.map(t=>HERBS[t].label).join(' and ')} locked: the auto-policy will not eat ${lockedHerbs.length>1?'them':'it'}.</div>`);
+  if(h.runes) notes.push(`<div class="note">🔮 Rolls one large black die instead of ${HERO[k].rows[band(eff(h))]} normal ${HERO[k].rows[band(eff(h))]===1?'die':'dice'}.</div>`);
+  if(held.length>1) notes.push(`<div class="note">🌿 Holds ${held.length} herbs, but may eat only one per round.</div>`);
+  return `<div class="items">${it.join('')}</div>
+    <div class="items" style="margin-top:.35rem">
+      <span class="hint">Herbs ${hb('herb')}</span>${herbs}
+    </div>
+    <div class="legend">
+      <span>●○ = uses left</span><span>🔒 / 🔓 = locked against the auto-policy ${hb('lock')}</span><span>dimmed = not carried</span>
+    </div>
+    ${notes.length?`<div class="notes">${notes.join('')}</div>`:''}`;
+}
+function trackStrip(k,field,max,cur,shape){
+  const cells=[];
+  for(let i=1;i<=max;i++){
+    const b = max===20 ? (i<=7?'lo':i<=14?'':'hi') : (i<=7?'lo':'');
+    cells.push(`<span class="cell ${b} ${i===cur?'on':''}"
+      data-act="${shape==='readout'?'':'track'}" data-h="${k}" data-f="${field}" data-v="${i}">${i}</span>`);
+  }
+  const cls = shape==='grid' ? `grid w${max}` : shape==='readout' ? 'strip readout' : 'strip';
+  return `<div class="track ${cls}">${cells.join('')}</div>`;
+}
+function meter(max,cur){
+  let s='';for(let i=1;i<=max;i++){const b=max===20?(i<=7?'lo':i<=14?'':'hi'):(i<=7?'lo':'');s+=`<i class="${b} ${i<=cur?'on':''}"></i>`}
+  return `<div class="meter">${s}</div>`;
+}
+function nf(k,field,val){
+  const w=Math.max(3, String(val).length+1); /* grow with the value: "10 000" must not clip */
+  return `<span class="nf"><button data-act="step" data-h="${k}" data-f="${field}" data-d="-1">−</button>
+    <input value="${val}" style="width:${w}ch" readonly><button data-act="step" data-h="${k}" data-f="${field}" data-d="1">+</button></span>`;
+}
+const sgn = n => n===0 ? '0' : (n>0?'+':'−')+Math.abs(n);
+function heroTracks(k,h,shape){
+  return `<div class="trackwrap">
+      <div class="tracklabel"><span>Strength <b class="mono">${h.str}</b>${h.tmp.str?` <b class="mod mono">${sgn(h.tmp.str)}</b>`:''} ${hb('strength')}</span></div>
+      ${trackStrip(k,'str',14,h.str,shape)}
+    </div>
+    <div class="trackwrap">
+      <div class="tracklabel"><span>Willpower <b class="mono">${h.wp}</b>${h.tmp.wp?` <b class="mod mono">${sgn(h.tmp.wp)}</b>`:''} ${hb('willpower')}</span>
+        <span class="dieband">band ${band(eff(h))+1} → <b>${dice(k)} dice</b> ${hb('dicerow')}</span></div>
+      ${trackStrip(k,'wp',20,h.wp,shape)}
+      <div class="bandkey"><i>1–7: ${HERO[k].rows[0]} dice</i><i>8–14: ${HERO[k].rows[1]}</i><i>15–20: ${HERO[k].rows[2]}</i></div>
+    </div>`;
+}
+function heroTop(k,h){
+  return `<div class="row">
+      <label class="f"><span>Hours ${hb('hours')}</span>${nf(k,'hours',h.hours)}</label>
+      <label class="f"><span>Overtime ${hb('overtime')}</span>${nf(k,'overtime',h.overtime)}</label>
+      <label class="f"><span>Retreat at ${hb('retreat')}</span>${nf(k,'retreat',h.retreat)}</label>
+    </div>`;
+}
+function heroMods(k,h){
+  return `<div class="row">
+      <label class="f"><span>Willpower this round ${hb('modifier')}</span>${nf(k,'tmpwp',sgn(h.tmp.wp))}</label>
+      <label class="f"><span>Strength this round ${hb('modifier')}</span>${nf(k,'tmpstr',sgn(h.tmp.str))}</label>
+    </div>`;
+}
+function heroExtras(k,h){ return heroTop(k,h)+heroMods(k,h); }
+function creatureFields(){
+  const c=S.creature;
+  return `<div class="row" style="align-items:flex-end">
+    <label class="f" style="min-width:10rem"><span>Preset</span>
+      <select data-act="preset">${['gor','skral','wardrak','troll','tower skral','dragon','— custom —'].map(p=>`<option ${p===c.preset?'selected':''}>${p}</option>`).join('')}</select></label>
+    <label class="f"><span>Strength</span>${nf('creature','cstr',c.str)}</label>
+    <label class="f"><span>${c.unit==='lives'?'Lives':'Willpower'}</span>${nf('creature','chp',c.hp)}</label>
+    <span class="hint" style="padding-bottom:.35rem">a preset fills these in — editing a field afterwards wins</span>
+  </div>
+  <div class="row blk">
+    <span class="hint">Dice table ${hb('dicetable')}</span>
+    <span class="chip mono">${c.die==='black'?'large black':'d6'} · ${c.counts.map(n=>n===null?'—':n).join(' / ')}</span>
+    <span class="hint">per creature willpower band 1–7 / 8–14 / 15+</span>
+  </div>
+  <label class="f blk"><span>Note</span><input type="text" placeholder="free text — e.g. which legend this fight belongs to"></label>`;
+}
+function groupFields(){
+  const g=S.group;
+  return `<div class="row">
+    <span class="item ${g.thorald?'':'off'}" data-act="ally" data-i="thorald"><b class="em">🤴</b> Prince Thorald <b class="pips">+4</b></span>
+    <span class="item ${g.dwarves?'':'off'}" data-act="ally" data-i="dwarves"><b class="em">🧔</b> Shield dwarves <b class="pips">+4</b></span>
+    ${hb('allies')}
+    <span class="hint">added to the group's battle value, never to a hero</span>
+  </div>
+  <div class="row blk">
+    <label class="f"><span>Player count ${hb('players')}</span>${nf('run','players',g.players)}</label>
+    <span class="hint">fills the tower skral's and the dragon's strength, together with the difficulty</span>
+  </div>`;
+}
+/* the fourth card: how the simulation is run, how the auto-policy behaves, and how the app looks */
+function settingsFields(){
+  const r=S.run;
+  return `<div class="sub">Simulation</div>
+  <div class="row">
+    <label class="f"><span>Difficulty ${hb('difficulty')}</span>
+      <select data-act="diff"><option ${r.difficulty==='green'?'selected':''}>green (easy)</option><option ${r.difficulty==='brown'?'selected':''}>brown (normal)</option></select></label>
+  </div>
+  <div class="row blk">
+    <label class="f"><span>Fights per run ${hb('fights')}</span>
+      <span class="row" style="gap:.3rem">
+        <span class="seg"><button data-act="count" data-v="1000" aria-pressed="${r.count===1000}">1 000</button><button data-act="count" data-v="10000" aria-pressed="${r.count===10000}">10 000</button><button data-act="count" data-v="100000" aria-pressed="${r.count===100000}">100 000</button></span>
+        ${nf('run','count',r.count.toLocaleString())}
+      </span></label>
+  </div>
+  <div class="row blk">
+    <label class="f"><span>Seed ${hb('seed')}</span>
+      <span class="row" style="gap:.3rem"><input type="text" class="mono" value="${r.seed}" size="10">
+      <button class="btn sm" data-act="newseed">New seed</button></span></label>
+    <label class="f"><span>Auto-run delay ${hb('debounce')}</span>${nf('run','debounce',r.debounce+' ms')}</label>
+  </div>
+
+  <div class="sub">The auto-policy ${hb('itemsPolicy')}</div>
+  <div class="row">
+    <label class="f"><span>Items policy ${hb('itemsPolicy')}</span>
+      <select><option ${r.itemsPolicy==='auto'?'selected':''}>auto</option><option>always</option><option>never</option></select></label>
+    <label class="f"><span>Shield threshold ${hb('shieldT')}</span>${nf('run','shieldT',r.shieldThreshold)}</label>
+    <label class="f"><span>Brew threshold ${hb('brewT')}</span>${nf('run','brewT',r.brewThreshold)}</label>
+  </div>
+
+  <div class="sub">Advisories in Play</div>
+  <label class="row"><input type="checkbox" ${r.advWizard?'checked':''}> Show the wizard-flip hint ${hb('advWizard')}</label>
+  <label class="row"><input type="checkbox" ${r.advProjected?'checked':''}> Show the projected battle value while deciding ${hb('advProjected')}</label>
+
+  <div class="sub">Appearance</div>
+  <div class="row">
+    <label class="f"><span>Theme</span>
+      <span class="seg"><button data-act="theme" data-v="parchment" aria-pressed="${document.documentElement.dataset.theme!=='leather'}">☀ Parchment</button><button data-act="theme" data-v="leather" aria-pressed="${document.documentElement.dataset.theme==='leather'}">☾ Leather</button></span></label>
+    <label class="f"><span>Text size</span>
+      <span class="seg">${[['s','Small'],['m','Medium'],['l','Large'],['xl','Largest']].map(([v,l])=>
+        `<button data-act="textsize" data-v="${v}" aria-pressed="${S.textSize===v}">${l}</button>`).join('')}</span></label>
+  </div>`;
+}
+function histogram(){
+  /* seven bins by default — 1…6 and "7+" — expandable to all twenty */
+  let vals, labels;
+  if(S.histFull){
+    vals=R.rounds.slice(); labels=R.rounds.map((v,i)=>i===19?'20+':String(i+1));
+  } else {
+    vals=R.rounds.slice(0,6); vals.push(R.rounds.slice(6).reduce((a,b)=>a+b,0));
+    labels=['1','2','3','4','5','6','7+'];
+  }
+  const max=Math.max(...vals);
+  const bars=vals.map((v,i)=>`<i class="${!S.histFull&&i===R.median-1?'md':(S.histFull&&i+1===R.median?'md':'')}"
+      style="height:${(v/max*100)|0}%" title="${labels[i]} rounds: ${v} %"></i>`).join('');
+  return `<div class="histwrap">
+    <div class="row" style="gap:.35rem"><span class="hint">Rounds per fight ${hb('rounds')}</span><span class="grow"></span>
+      <span class="hint">median ${R.median}</span>
+      <button class="btn sm" data-act="histfull">${S.histFull?'Show 7':'Show all 20'}</button></div>
+    <div class="hist">${bars}</div>
+    <div class="histx">${labels.map(l=>`<span>${l}</span>`).join('')}</div>
+  </div>`;
+}
+/* the headline — always on screen, at every width. The fold arrow rides its bottom-right corner. */
+function resultsHead(withToggle){
+  const s=R.shares;
+  return `<div class="headline">
+    ${s.aborted>0?`<div class="warn">⚠ ${s.aborted.toFixed(1)} % of fights never resolved (fight #4471) ${hb('aborted')}</div>`:''}
+    <div class="row" style="gap:.4rem;margin:.25rem 0 0">
+      <span class="win mono">${R.win.toFixed(1)}%</span><span class="ci mono">±${s.wonCi.toFixed(1)}</span>${hb('ci')}
+    </div>
+    <div class="row" style="gap:.4rem">
+      <span class="hint">win chance · ${R.n.toLocaleString()} fights</span>
+      <span class="grow"></span>
+      ${withToggle?`<button class="btn sm railtoggle" data-act="detail">${S.detail?'▲':'▼'}</button>`:''}
+    </div>
+  </div>`;
+}
+/* everything below the headline */
+function resultsDetail(){
+  const s=R.shares;
+  const bar=(label,val,ci,cls='')=>`<div class="bar ${cls}"><span>${label}</span><span class="t"><i style="width:${val}%"></i></span>
+    <span class="mono" style="text-align:right">${val.toFixed(1)}<span class="ci"> ±${ci.toFixed(1)}</span></span></div>`;
+  const rows=S.order.filter(k=>S.heroes[k].in).map(k=>{const r=R.heroes[k];return `<tr><td>${HERO[k].em} ${HERO[k].name}</td>
+    <td class="mono">${r.ko.toFixed(1)} <span class="ci">±${r.koCi.toFixed(1)}</span></td>
+    <td class="mono">${r.wp.toFixed(1)} <span class="ci">±${r.wpCi.toFixed(1)}</span></td>
+    <td class="mono">${r.str.toFixed(2)} <span class="ci">±${r.strCi.toFixed(2)}</span></td></tr>`}).join('');
+  return `<div>
+    <div class="bars">
+      ${bar('Creature defeated',s.won,s.wonCi,'wonly')}${bar('Heroes defeated',s.defeated,s.defeatedCi)}
+      ${bar('Withdrawal',s.withdrew,s.withdrewCi)}${bar('Aborted',s.aborted,s.abortedCi)}
+    </div>
+    <div class="rule"></div>
+    <table class="stats"><thead><tr><th>Hero</th><th>Knocked out ${hb('ko')}</th><th>Willpower left ${hb('wpleft')}</th><th>Strength lost ${hb('strlost')}</th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="rule"></div>
+    ${histogram()}
+  </div>`;
+}
+function results(){ return resultsHead()+'<div class="rule"></div>'+resultsDetail(); }
+function historyList(){
+  return `<div>
+    <div class="verline"><span>App version <b class="mono">${APP_VERSION}</b></span><span class="grow"></span>
+      <span class="hint">current seed <b class="mono">${S.run.seed}</b> ${hb('seed')}</span></div>
+    <div class="row" style="padding:.4rem .55rem"><span class="hint">Filter</span>
+      <div class="seg"><button aria-pressed="true">All</button><button>Odds</button><button>Autopilot</button><button>Play</button></div>
+      <span class="grow"></span><button class="btn sm">Remove autosaves</button></div>
+    ${HISTORY.map(e=>`<div class="hist-entry ${e.live?'live':''}">
+      <span>${e.live?'<b>Live battle</b>':(e.name?e.name:'<i class="hint">unnamed autosave</i>')}</span>
+      <span class="chip">${MODES[e.mode]}</span>
+      <span class="meta">${e.when} · seed <span class="mono">${e.seed}</span> · ${e.note}${e.old?` · <span class="warn">computed by v${e.old}</span>`:''}</span>
+    </div>`).join('')}
+  </div>`;
+}
+
+/* ===================== VARIANT A (kept for comparison) ===================== */
+function VariantA(){
+  const strip = (k)=>{
+    const h=S.heroes[k];
+    return `<section class="panel hero ${S.sel.k===k?'open':''}" data-k="${k}" draggable="true">
+      <div class="panel-h">
+        <span class="drag" title="drag to reorder">⣿</span>
+        <h3>${HERO[k].em} ${HERO[k].name}</h3>
+        <span class="chip">${dice(k)} dice</span>
+        <span class="hint">order ${S.order.indexOf(k)+1}${S.order.indexOf(k)===0?' — spends items first':''}</span>
+        <span class="grow"></span>
+        <label class="row hint"><input type="checkbox" ${h.in?'checked':''} data-act="in" data-h="${k}"> fighting</label>
+        <button class="btn sm" data-act="sel" data-h="${k}">${S.sel.k===k?'▲':'▼'}</button>
+      </div>
+      <div class="body">
+        <div class="tracks">${heroTracks(k,h,'strip')}</div>
+        <div class="side">${itemRow(k,h)}<div class="blk">${heroExtras(k,h)}</div></div>
+      </div>
+    </section>`;
+  };
+  return `
+  <header class="topbar">
+    <h1>Andor</h1>
+    <div class="seg" data-act="mode">${Object.entries(MODES).map(([k,v])=>`<button data-mode="${k}" aria-pressed="${S.mode===k}">${v}</button>`).join('')}</div>
+    <span class="grow"></span>${runbar()}
+    <button class="btn sm" data-act="drawer">History ▾</button>
+  </header>
+  ${S.drawer?`<div class="panel drawer">${historyList()}</div>`:''}
+  <div class="layout">
+    <main>
+      <section class="panel"><div class="panel-h"><h3>Creature</h3><span class="hint">${S.creature.name}</span></div>
+        <div style="padding:.55rem .65rem">${creatureFields()}</div></section>
+      <section class="panel"><div class="panel-h"><h3>Group</h3></div>
+        <div style="padding:.55rem .65rem">${groupFields()}</div></section>
+      ${S.order.map(strip).join('')}
+    </main>
+    <aside class="rail"><div class="panel">
+      <div class="panel-h"><h3>Odds</h3></div><div style="padding:.55rem .65rem">${results()}</div></div></aside>
+  </div>
+  <style>
+    #app{padding:.6rem;display:flex;flex-direction:column;gap:.6rem}
+    .topbar{display:flex;gap:.7rem;align-items:center;flex-wrap:wrap}
+    .topbar h1{font-size:1.35rem;color:var(--wax)}
+    .layout{display:grid;grid-template-columns:1fr 23rem;gap:.6rem;align-items:start}
+    main{display:flex;flex-direction:column;gap:.6rem}
+    .rail{position:sticky;top:.6rem}
+    .drawer{max-height:16rem;overflow:auto}
+    .hero .drag{cursor:grab;color:var(--ink-faint)}
+    .hero .body{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:.7rem;padding:.55rem .65rem}
+    .hero .tracks{display:flex;flex-direction:column;gap:.6rem;min-width:0}
+    @container app (max-width: 900px){
+      .layout{grid-template-columns:1fr}
+      .rail{position:sticky;bottom:0;top:auto;order:-1}
+      .hero .body{grid-template-columns:1fr}
+      .hero:not(.open) .body{display:none}
+    }
+  </style>`;
+}
+
+/* ===================== VARIANT B (kept for comparison) ===================== */
+function VariantB(){
+  const card = (k)=>{
+    const h=S.heroes[k];
+    return `<section class="panel hcard ${h.in?'':'out'}">
+      <div class="panel-h"><span class="drag">⣿</span><h3>${HERO[k].em} ${HERO[k].name}</h3>
+        <span class="chip">${dice(k)} dice</span><span class="grow"></span><span class="hint">#${S.order.indexOf(k)+1}</span>
+        <input type="checkbox" ${h.in?'checked':''} data-act="in" data-h="${k}"></div>
+      <div style="padding:.5rem .6rem;display:flex;flex-direction:column;gap:.45rem">
+        <div class="numrow"><label class="f"><span>Willpower</span>${nf(k,'wp',h.wp)}</label>
+          <div class="trackwrap grow">${meter(20,h.wp)}<div class="tracklabel" style="font-size:.72rem"><span>1</span><span>7</span><span>14</span><span>20</span></div></div></div>
+        <div class="numrow"><label class="f"><span>Strength</span>${nf(k,'str',h.str)}</label>
+          <div class="trackwrap grow">${meter(14,h.str)}</div></div>
+        ${itemRow(k,h)}
+        ${heroExtras(k,h)}
+      </div></section>`;
+  };
+  return `
+  <div class="shell">
+    <nav class="panel rail-l">
+      <div style="padding:.6rem">
+        <h1 style="font-size:1.2rem;color:var(--wax);margin-bottom:.5rem">Andor</h1>
+        <div class="vseg" data-act="mode">${Object.entries(MODES).map(([k,v])=>`<button data-mode="${k}" aria-pressed="${S.mode===k}">${v}</button>`).join('')}</div>
+        <div class="rule"></div>
+        <div class="hint">Fights</div>
+        <div class="seg" style="margin:.2rem 0"><button>1 k</button><button aria-pressed="true">10 k</button><button>100 k</button></div>
+        ${runbar()}
+        <div class="rule"></div>
+        <div class="hint">Order — items are spent top-down</div>
+        <ol class="orderlist">${S.order.map((k,i)=>`<li><span class="drag">⣿</span> ${HERO[k].em} ${HERO[k].name}<span class="grow"></span>
+          <button class="btn sm" data-act="up" data-h="${k}" ${i===0?'disabled':''}>↑</button>
+          <button class="btn sm" data-act="down" data-h="${k}" ${i===3?'disabled':''}>↓</button></li>`).join('')}</ol>
+      </div>
+      <div class="rule"></div>
+      <div class="histbox">${historyList()}</div>
+    </nav>
+    <main class="mid">
+      <section class="panel"><div class="panel-h"><h3>Creature</h3><span class="hint">${S.creature.name}</span></div>
+        <div style="padding:.55rem .65rem">${creatureFields()}</div></section>
+      <section class="panel"><div class="panel-h"><h3>Group</h3></div>
+        <div style="padding:.55rem .65rem">${groupFields()}</div></section>
+      <div class="hgrid">${S.order.map(card).join('')}</div>
+    </main>
+    <aside class="rail-r panel"><div class="panel-h"><h3>Results</h3><span class="hint">${MODES[S.mode]}</span></div>
+      <div style="padding:.6rem">${results()}</div></aside>
+  </div>
+  <style>
+    #app{padding:0}
+    .shell{display:grid;grid-template-columns:17rem minmax(0,1fr) 21rem;gap:.5rem;padding:.5rem;align-items:start}
+    .rail-l{position:sticky;top:.5rem;max-height:calc(100vh - 1rem);overflow:auto}
+    .rail-r{position:sticky;top:.5rem}
+    .mid{display:flex;flex-direction:column;gap:.5rem}
+    .hgrid{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}
+    .hcard.out{opacity:.55}
+    .numrow{display:flex;gap:.5rem;align-items:flex-end}
+    .orderlist{list-style:none;margin:0;padding:0;font-size:.92rem}
+    .orderlist li{display:flex;align-items:center;gap:.3rem;padding:.2rem 0;border-bottom:1px solid var(--rule)}
+    .histbox{max-height:16rem;overflow:auto}
+    @container app (max-width: 1200px){ .shell{grid-template-columns:16rem minmax(0,1fr)} .rail-r{grid-column:2;position:static} }
+    @container app (max-width: 820px){ .shell{grid-template-columns:1fr} .rail-l{position:static;max-height:none} .hgrid{grid-template-columns:1fr} }
+  </style>`;
+}
+
+/* ===================== VARIANT C — rev 2 ===================== */
+/* One thing at a time: a hero row (drag-reorderable) and, on its own line, a second selector
+   row for Creature and Group. Tracks are the only way to set willpower and strength.
+   Left rail holds the mode switcher, the run controls and the results incl. the histogram. */
+function VariantC(){
+  const selHero = S.sel.k in HERO ? S.sel.k : null;
+  const roster = S.order.map((kk,i)=>{const hh=S.heroes[kk];return `<button class="rchip ${S.sel.k===kk?'on':''} ${hh.in?'':'out'}"
+      data-act="sel" data-h="${kk}" data-k="${kk}">
+      <span class="ord">${i+1}</span><span class="em">${HERO[kk].em}</span><b>${HERO[kk].name}</b>
+      <span class="mono hint" title="strength / willpower · dice">${hh.str}/${hh.wp} · ${dice(kk)}d</span></button>`}).join('');
+
+  let body;
+  if(selHero){
+    const k=selHero, h=S.heroes[k];
+    body = `<section class="panel">
+      <div class="panel-h"><h3>${HERO[k].em} ${HERO[k].name}</h3><span class="chip">${dice(k)} dice</span>
+        <span class="grow"></span>
+        <label class="row hint"><input type="checkbox" ${h.in?'checked':''} data-act="in" data-h="${k}"> fighting</label></div>
+      <div style="padding:.65rem;display:flex;flex-direction:column;gap:.9rem">
+        ${heroTop(k,h)}
+        ${heroTracks(k,h,'grid')}
+        <div>${itemRow(k,h)}</div>
+        ${heroMods(k,h)}
+        <div class="row hint"><span>Order ${S.order.indexOf(k)+1} of 4 — earlier heroes spend the group's items first. Drag the row above to reorder.</span></div>
+      </div></section>`;
+  } else if(S.sel.k==='creature'){
+    body = `<section class="panel"><div class="panel-h"><h3>🐗 Creature</h3><span class="hint">${S.creature.name}</span></div>
+      <div style="padding:.65rem">${creatureFields()}</div></section>`;
+  } else if(S.sel.k==='group'){
+    body = `<section class="panel"><div class="panel-h"><h3>🛡 Group</h3><span class="hint">allies and player count</span></div>
+      <div style="padding:.65rem">${groupFields()}</div></section>`;
+  } else {
+    body = `<section class="panel"><div class="panel-h"><h3>⚙️ Settings</h3><span class="hint">run, policies, appearance</span></div>
+      <div style="padding:.65rem">${settingsFields()}</div></section>`;
+  }
+
+  return `
+  <aside class="rail ${S.running?'rolling':''}">
+    <div class="railhead"><h1>Andor</h1></div>
+    <div class="vseg" data-act="mode">${Object.entries(MODES).map(([kk,v])=>`<button data-mode="${kk}" aria-pressed="${S.mode===kk}">${v}</button>`).join('')}</div>
+    <div class="railrun">${runbar()}</div>
+    ${resultsHead(true)}
+    <div class="raildetail" ${S.detail?'':'hidden'}>
+      <div class="rule"></div>
+      ${resultsDetail()}
+    </div>
+  </aside>
+
+  <div class="col">
+    ${S.mode==='play'?`<section class="panel nowbox">
+      <div class="panel-h"><h3>Round ${S.play.round} · ${HERO[S.play.next].name} rolls</h3><span class="grow"></span><span class="chip">die 2 of ${dice(S.play.next)}</span></div>
+      <div style="padding:.7rem;display:flex;flex-direction:column;gap:.6rem">
+        <div class="row">
+          <label class="f"><span>Round ${hb('round')}</span>${nf('play','round',S.play.round)}</label>
+          <label class="f"><span>Rolling next ${hb('nextHero')}</span>
+            <span class="seg">${S.order.filter(kk=>S.heroes[kk].in).map(kk=>
+              `<button data-act="next" data-h="${kk}" aria-pressed="${S.play.next===kk}">${HERO[kk].em}</button>`).join('')}</span></label>
+          <span class="hint">set these when the table has run ahead of the app</span>
+        </div>
+        <div class="rule"></div>
+        <div class="row" style="justify-content:center;font-size:2.1rem">⚄ ⚂ <span class="hint" style="font-size:1rem">▢ ▢</span></div>
+        <div class="row" style="justify-content:center"><button class="btn primary">Roll again</button><button class="btn">Stop here</button></div>
+        ${S.run.advProjected?`<div class="advisory">Projected battle value <b>19</b> vs the troll's expected <b>17.5</b> — the policy would stop. ${hb('advisory')}</div>`:''}
+        <div class="row hint"><span>Die override</span>${nf('none','x',5)}<span>the simulator rolled 5</span></div>
+      </div></section>`:''}
+
+    <div class="roster">${roster}</div>
+    <div class="roster three">
+      <button class="rchip ${S.sel.k==='creature'?'on':''}" data-act="sel" data-h="creature"><span class="em">🐗</span><b>Creature</b><span class="hint">${S.creature.name}</span><span class="hint">strength ${S.creature.str}</span></button>
+      <button class="rchip ${S.sel.k==='group'?'on':''}" data-act="sel" data-h="group"><span class="em">🛡</span><b>Group</b><span class="hint">${S.group.thorald?'Thorald':'no ally'}</span><span class="hint">${S.group.players} players</span></button>
+      <button class="rchip ${S.sel.k==='settings'?'on':''}" data-act="sel" data-h="settings"><span class="em">⚙️</span><b>Settings</b><span class="hint">${S.run.count.toLocaleString()} fights</span><span class="hint">${DIFFICULTY[S.run.difficulty]}</span></button>
+    </div>
+    ${body}
+    <div style="height:1rem"></div>
+  </div>
+
+  <div class="sheet ${S.drawer?'open':''}"><div class="panel" style="height:100%;overflow:auto">
+    <div class="panel-h"><h3>History</h3><span class="grow"></span><button class="btn sm" data-act="drawer">Close</button></div>
+    ${historyList()}</div></div>
+  <style>
+    #app{padding:0;display:flex;flex-direction:column;min-height:100vh}
+    .col{max-width:46rem;width:100%;margin:0 auto;padding:.6rem;display:flex;flex-direction:column;gap:.6rem;flex:1}
+    .rail{background:var(--parchment);border-bottom:1px solid var(--rule-strong);padding:.5rem .6rem;
+          display:flex;flex-direction:column;gap:.5rem;position:sticky;top:0;z-index:15;box-shadow:0 3px 12px rgba(60,40,20,.14)}
+    .railhead{display:flex;align-items:center;gap:.5rem}
+    /* narrow: the mode switcher lies down — three stacked rows ate a third of the phone */
+    @container app (max-width: 999px){
+      .rail .vseg{flex-direction:row}
+      .rail .vseg button{flex:1;text-align:center;border-bottom:0;border-right:1px solid var(--rule);padding:.35rem .3rem}
+      .rail .vseg button:last-child{border-right:0}
+    }
+    .railhead h1{font-size:1.3rem;color:var(--wax)}
+    .railrun{display:flex;flex-direction:column;gap:.35rem}
+    .roster{display:grid;grid-template-columns:repeat(4,1fr);gap:.4rem;touch-action:none}
+    .roster.three{grid-template-columns:repeat(3,1fr);touch-action:auto}
+    .rchip{display:flex;flex-direction:column;align-items:center;gap:.05rem;padding:.5rem .3rem;background:var(--panel-2);
+           border:1px solid var(--rule);border-radius:3px;cursor:grab;position:relative;font-size:.85rem;color:inherit;
+           text-align:center;white-space:normal;line-height:1.2;min-width:0}
+    .rchip .em{font-size:1.25rem}
+    .rchip .hint{font-size:.76rem;overflow-wrap:anywhere}
+    .rchip.on{border-color:var(--wax);border-width:2px;background:var(--panel)}
+    .rchip.out{opacity:.45}
+    .roster.three .rchip{cursor:pointer}
+    .rchip .ord{position:absolute;top:2px;left:5px;font-size:.68rem;color:var(--ink-faint)}
+    .rchip.dragover{outline:2px dashed var(--wax);outline-offset:2px}
+    .rchip.dragging{opacity:.55;transform:scale(.96)}
+    .rchip.wide{cursor:pointer}
+    .nowbox{border-color:var(--wax)}
+    .advisory{border-left:3px solid var(--gold);padding:.3rem .55rem;font-size:.9rem;background:var(--panel-2)}
+    /* narrow: a full-screen sheet with its own scrollbar; wide: a third sticky column, below */
+    .sheet{position:fixed;inset:0;background:var(--parchment);z-index:20;display:none;padding:.6rem;overflow:auto}
+    .sheet.open{display:block}
+    .sheet > .panel{max-height:100%;display:flex;flex-direction:column}
+    /* wide: the rail becomes a permanent left sidebar, detail always shown, toggle hidden */
+    @container app (min-width: 1000px){
+      #app{flex-direction:row;align-items:flex-start}
+      .rail{flex:0 0 23rem;width:23rem;height:100vh;overflow:auto;position:sticky;top:0;
+            border-bottom:0;border-right:1px solid var(--rule-strong);box-shadow:4px 0 16px rgba(60,40,20,.12);padding:.8rem}
+      .railtoggle{display:none}
+      .raildetail{display:block !important}
+      .col{flex:1;max-width:52rem}
+      /* its own scroll container, pinned to the viewport — it does not ride the page.
+         NB: inset:auto must come BEFORE top, or the shorthand resets it and sticky goes inert. */
+      .sheet{inset:auto;position:sticky;top:0;flex:0 0 28rem;width:28rem;height:100vh;overflow:hidden;
+             border-left:1px solid var(--rule-strong);order:3;padding:.6rem}
+      .sheet.open{display:block}
+      .sheet > .panel{height:100%;max-height:100%;overflow:auto}
+    }
+  </style>`;
+}
+
+/* ===================== chrome / wiring ===================== */
+const VARIANTS = {A:['A','Board (reference)',VariantA], B:['B','Console (reference)',VariantB],
+                  C:['C','At the table — rev 2',VariantC]};
+function renderHelp(){
+  const el=document.getElementById('help');
+  if(!S.help||!HELP[S.help]){el.innerHTML='';return;}
+  const [title,text]=HELP[S.help];
+  el.innerHTML=`<div class="helpwrap" data-act="closehelp"><div class="helpbox">
+    <h3>${title}</h3><div>${text}</div>
+    <div style="margin-top:.7rem;text-align:right"><button class="btn" data-act="closehelp">Close</button></div></div></div>`;
+}
+/* the dice change face at the bottom of each bounce, and exist only while a run is in flight */
+const DICE_FACES=['⚀','⚁','⚂','⚃','⚄','⚅'], DICE_PERIOD=420, DICE_STAGGER=140;
+let diceTimers=[];
+function stopDice(){diceTimers.forEach(id=>{clearTimeout(id);clearInterval(id);});diceTimers=[];}
+function startDice(){
+  document.querySelectorAll('.dice span').forEach((el,i)=>{
+    const roll=()=>{el.textContent=DICE_FACES[(Math.random()*6)|0];};
+    diceTimers.push(setTimeout(()=>{roll();diceTimers.push(setInterval(roll,DICE_PERIOD));}, i*DICE_STAGGER+DICE_PERIOD));
+  });
+}
+function render(){
+  const [key,label,fn]=VARIANTS[S.variant];
+  stopDice();
+  document.getElementById('app').innerHTML=fn();
+  document.getElementById('vname').textContent=`${key} · ${label}`;
+  if(S.running) startDice();
+  renderHelp();
+}
+function setVariant(v){S.variant=v;const u=new URL(location);u.searchParams.set('variant',v);history.replaceState({},'',u);render();}
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+document.addEventListener('click',e=>{
+  if(e.target.tagName==='SELECT') return;
+  const t=e.target.closest('[data-act]'); if(!t) return;
+  const a=t.dataset.act, k=t.dataset.h, h=S.heroes[k];
+  if(a==='help'){S.help=t.dataset.k;renderHelp();return;}
+  if(a==='closehelp'){if(e.target.closest('.helpbox')&&e.target.tagName!=='BUTTON')return;S.help=null;renderHelp();return;}
+  if(dragMoved){dragMoved=false;return;} /* a finished drag must not also select */
+  if(a==='mode'){const b=e.target.closest('[data-mode]'); if(b) S.mode=b.dataset.mode; else return;}
+  else if(a==='track'){h[t.dataset.f]=+t.dataset.v;}
+  else if(a==='step'){
+    const d=+t.dataset.d, f=t.dataset.f;
+    if(k==='run'){
+      if(f==='players'){S.group.players=clamp(S.group.players+d,2,4);}
+      else{const m={shieldT:'shieldThreshold',brewT:'brewThreshold',debounce:'debounce',count:'count'}[f];
+        S.run[m]=clamp(S.run[m]+(f==='debounce'?100*d:f==='count'?1000*d:d),0,1e6);}
+    }
+    else if(k==='play'){S.play.round=clamp(S.play.round+d,1,20);}
+    else if(k==='creature'){const f2=f==='cstr'?'str':'hp';S.creature[f2]=clamp(S.creature[f2]+d,1,99);}
+    else if(!h){return;}
+    else if(f==='tmpstr'){h.tmp.str=clamp(h.tmp.str+d,-9,9);}
+    else if(f==='tmpwp'){h.tmp.wp=clamp(h.tmp.wp+d,-9,9);}
+    else h[f]=clamp(h[f]+d,f==='wp'?1:0,f==='wp'?20:f==='str'?14:24);
+  }
+  else if(a==='in'){h.in=!h.in;}
+  else if(a==='sel'){S.sel.k=k;}
+  else if(a==='toggle'){h[t.dataset.i]=!h[t.dataset.i];}
+  else if(a==='cycle'){const i=t.dataset.i;h[i]=(h[i]+1)%3;}
+  else if(a==='herbtoken'){const tok=t.dataset.t;S.herbs[tok]= S.herbs[tok]===k ? null : k;}
+  else if(a==='herblock'){S.herbLocks[t.dataset.t]=!S.herbLocks[t.dataset.t];}
+  else if(a==='next'){S.play.next=k;}
+  else if(a==='lock'){h.locks[t.dataset.i]=!h.locks[t.dataset.i];}
+  else if(a==='ally'){S.group[t.dataset.i]=!S.group[t.dataset.i];}
+  else if(a==='drawer'){S.drawer=!S.drawer;}
+  else if(a==='detail'){S.detail=!S.detail;}
+  else if(a==='histfull'){S.histFull=!S.histFull;}
+  else if(a==='count'){S.run.count=+t.dataset.v;}
+  else if(a==='newseed'){S.run.seed=Math.random().toString(36).slice(2,8);}
+  else if(a==='theme'){setTheme(t.dataset.v);}
+  else if(a==='textsize'){setTextSize(t.dataset.v);}
+  else if(a==='up'||a==='down'){const i=S.order.indexOf(k),j=a==='up'?i-1:i+1;
+    if(j>=0&&j<S.order.length){S.order.splice(i,1);S.order.splice(j,0,k);}}
+  else if(a==='run'){S.running=!S.running;}
+  else if(a==='stop'){S.running=false;}
+  render();
+});
+/* ---- reorder by Pointer Events: one code path for mouse, pen and touch ----
+   This is what a real implementation gets from svelte-dnd-action (plus keyboard,
+   announcements and animated reflow, none of which are here). */
+let drag=null, dragMoved=false;
+const chipAt = (x,y) => { const el=document.elementFromPoint(x,y); return el && el.closest('.rchip[data-k]'); };
+document.addEventListener('pointerdown',e=>{
+  const chip=e.target.closest('.rchip[data-k]'); if(!chip) return;
+  drag={k:chip.dataset.k, x:e.clientX, y:e.clientY, el:chip, moved:false};
+  try{chip.setPointerCapture(e.pointerId);}catch(_){}
+});
+document.addEventListener('pointermove',e=>{
+  if(!drag) return;
+  if(!drag.moved && Math.hypot(e.clientX-drag.x, e.clientY-drag.y) < 8) return;
+  drag.moved=true; e.preventDefault();
+  drag.el.classList.add('dragging');
+  document.querySelectorAll('.rchip.dragover').forEach(x=>x.classList.remove('dragover'));
+  const over=chipAt(e.clientX,e.clientY);
+  if(over && over.dataset.k!==drag.k) over.classList.add('dragover');
+});
+document.addEventListener('pointerup',e=>{
+  if(!drag) return;
+  const d=drag; drag=null;
+  if(!d.moved) return;                       // a tap: let the click handler select
+  dragMoved=true;                            // a drag: swallow the click that follows
+  const over=chipAt(e.clientX,e.clientY);
+  if(over && over.dataset.k!==d.k){
+    const i=S.order.indexOf(d.k), j=S.order.indexOf(over.dataset.k);
+    if(i>=0&&j>=0){S.order.splice(i,1);S.order.splice(j,0,d.k);}
+  }
+  render();
+});
+document.addEventListener('pointercancel',()=>{drag=null;});
+/* variant A keeps the native HTML5 drag it was built with, for comparison */
+let dragKey=null;
+document.addEventListener('dragstart',e=>{const s=e.target.closest('.hero');if(s){dragKey=s.dataset.k;e.dataTransfer.effectAllowed='move';}});
+document.addEventListener('dragover',e=>{if(e.target.closest('.hero'))e.preventDefault();});
+document.addEventListener('drop',e=>{const s=e.target.closest('.hero');if(!s||!dragKey)return;e.preventDefault();
+  const i=S.order.indexOf(dragKey),j=S.order.indexOf(s.dataset.k);
+  if(i>=0&&j>=0){S.order.splice(i,1);S.order.splice(j,0,dragKey);}dragKey=null;render();});
+
+const TEXT_SIZES={s:16,m:18,l:21,xl:24};
+function setTextSize(v){S.textSize=v;document.documentElement.style.fontSize=TEXT_SIZES[v]+'px';}
+function setTheme(v){
+  document.documentElement.dataset.theme=v;
+  document.getElementById('theme').textContent = v==='parchment'?'☾ leather':'☀ parchment';
+}
+
+document.getElementById('prev').onclick=()=>{const ks=Object.keys(VARIANTS);setVariant(ks[(ks.indexOf(S.variant)+ks.length-1)%ks.length]);};
+document.getElementById('next').onclick=()=>{const ks=Object.keys(VARIANTS);setVariant(ks[(ks.indexOf(S.variant)+1)%ks.length]);};
+document.addEventListener('keydown',e=>{
+  if(/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName))return;
+  if(e.key==='Escape'){S.help=null;renderHelp();}
+  if(e.key==='ArrowLeft')document.getElementById('prev').click();
+  if(e.key==='ArrowRight')document.getElementById('next').click();
+});
+document.querySelectorAll('#bar [data-w]').forEach(b=>b.onclick=()=>{
+  const w=+b.dataset.w, f=document.getElementById('frame');
+  f.style.maxWidth = w? w+'px' : 'none'; f.classList.toggle('framed', !!w);
+  document.querySelectorAll('#bar [data-w]').forEach(x=>x.setAttribute('aria-pressed',x===b&&!!w));
+});
+document.getElementById('theme').onclick=()=>{
+  setTheme(document.documentElement.dataset.theme==='parchment'?'leather':'parchment');
+  render();
+};
+/* URL params so a headless screenshot can reach any state:
+   ?variant=A|B|C &sel=warrior|creature|group|settings &mode=odds|autopilot|play
+   &theme=parchment|leather &text=s|m|l|xl &drawer=1 &running=1 &frame=390|768|1440 */
+(function boot(){
+  const q=new URL(location).searchParams;
+  if(q.get('sel')) S.sel.k=q.get('sel');
+  if(q.get('mode')) S.mode=q.get('mode');
+  if(q.get('text')) setTextSize(q.get('text'));
+  if(q.get('drawer')) S.drawer=true;
+  if(q.get('running')) S.running=true;
+  if(q.get('theme')) setTheme(q.get('theme'));
+  const fw=q.get('frame');
+  if(fw){const f=document.getElementById('frame');f.style.maxWidth=fw+'px';f.classList.add('framed');}
+  setVariant(q.get('variant')||'C');
+})();
+</script>
+</body>
+</html>

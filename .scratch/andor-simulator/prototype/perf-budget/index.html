@@ -1,0 +1,661 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Andor — performance budget spike</title>
+<style>
+  :root {
+    --ink: #2b2118;
+    --ink-soft: #6b5b4a;
+    --parchment: #f4ecdc;
+    --card: #fbf6ea;
+    --line: #d9cbb0;
+    --accent: #8a4b23;
+    --good: #2f6b3a;
+    --bad: #9b2c2c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 20px 16px 80px;
+    background: var(--parchment); color: var(--ink);
+    font: 17px/1.55 ui-serif, Georgia, "Times New Roman", serif;
+    -webkit-text-size-adjust: 100%;
+  }
+  main { max-width: 900px; margin: 0 auto; }
+  h1 { font-size: 1.5rem; margin: 0 0 .2em; letter-spacing: .01em; }
+  h2 { font-size: 1.05rem; margin: 2rem 0 .5rem; text-transform: uppercase;
+       letter-spacing: .08em; color: var(--ink-soft); font-weight: 600; }
+  p { margin: 0 0 .8em; }
+  .lede { color: var(--ink-soft); }
+  .throwaway { display:inline-block; font: 600 11px/1 ui-sans-serif, system-ui, sans-serif;
+       letter-spacing:.12em; text-transform:uppercase; color:#fff; background:var(--accent);
+       padding:5px 8px; border-radius:3px; margin-bottom:10px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 6px;
+       padding: 14px 16px; margin: 0 0 16px; }
+  label { display: block; font: 600 13px/1.4 ui-sans-serif, system-ui, sans-serif;
+       letter-spacing: .04em; text-transform: uppercase; color: var(--ink-soft);
+       margin: 0 0 6px; }
+  select, button, input {
+       font: inherit; color: inherit; background: var(--card);
+       border: 1px solid var(--line); border-radius: 4px; padding: 9px 12px; }
+  select { width: 100%; }
+  button {
+       background: var(--ink); color: var(--parchment); border-color: var(--ink);
+       cursor: pointer; font-weight: 600; padding: 12px 18px; }
+  button.ghost { background: transparent; color: var(--ink); border-color: var(--line); }
+  button:disabled { opacity: .45; cursor: default; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+  .row > div { flex: 1 1 200px; }
+  .btns { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+  .checks { display: grid; grid-template-columns: 1fr; gap: 4px; margin-top: 4px; }
+  .checks label { display: flex; gap: 9px; align-items: baseline;
+       text-transform: none; letter-spacing: 0; font-weight: 400;
+       font-family: inherit; font-size: 15px; color: var(--ink); margin: 0; }
+  .checks input { padding: 0; }
+  table { width: 100%; border-collapse: collapse; font: 14px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; white-space: normal; }
+  th { font-weight: 600; color: var(--ink-soft); font-size: 12px;
+       text-transform: uppercase; letter-spacing: .05em; }
+  .scroll { overflow-x: auto; }
+  .verdict { border-left: 4px solid var(--accent); padding: 10px 14px; margin: 14px 0 0;
+       background: #fff9ee; }
+  .ok { color: var(--good); font-weight: 600; }
+  .no { color: var(--bad); font-weight: 600; }
+  #status { font: 14px/1.4 ui-monospace, Menlo, monospace; color: var(--ink-soft);
+       min-height: 1.4em; margin-top: 10px; }
+  progress { width: 100%; height: 8px; margin-top: 8px; }
+  textarea { width: 100%; height: 260px; font: 12px/1.45 ui-monospace, Menlo, monospace;
+       border: 1px solid var(--line); border-radius: 4px; padding: 10px;
+       background: #fff; color: var(--ink); }
+  dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px;
+       font: 14px/1.5 ui-monospace, Menlo, monospace; margin: 0; }
+  dl.kv dt { color: var(--ink-soft); }
+  dl.kv dd { margin: 0; }
+  small { color: var(--ink-soft); }
+</style>
+</head>
+<body>
+<main>
+
+<span class="throwaway">Throwaway prototype · issue 17</span>
+<h1>What 10 000 fights actually cost</h1>
+
+<p class="lede">
+  <strong>The question.</strong> The engine is one generator-driven code path for all three modes,
+  and a fused mode-A fast path was refused “until a measurement demands it”. This is that
+  measurement. It runs a faithful-enough model of the round — the wizard’s flip offered after
+  <em>every</em> die, exact enumerated expectations behind every auto-policy answer, plain integers
+  as yield payloads — and reports what a run of 1 000 / 10 000 / 100 000 fights costs
+  <em>on this device</em>, where the time goes, and what the live win chance in <em>play</em> costs
+  when it restarts on every keystroke.
+</p>
+<p class="lede">
+  Two numbers decide it: whether a 10 000-fight run fits inside the 400 ms debounce, and how much
+  of the run is the suspension mechanism rather than the rules. If the mechanism is a few per cent,
+  a second implementation of the rules cannot pay for itself.
+</p>
+
+<h2>This device</h2>
+<div class="card">
+  <dl class="kv" id="device"></dl>
+</div>
+
+<h2>Workload</h2>
+<div class="card">
+  <div class="row">
+    <div>
+      <label for="preset">Fight</label>
+      <select id="preset">
+        <option value="contested">4 heroes, contested — the standard case</option>
+        <option value="dragon4">4 heroes vs the dragon — the expensive real case</option>
+        <option value="stalemate">4 heroes, stalemate — the round-limit ceiling</option>
+        <option value="troll4">4 heroes vs a troll — one-round blowout</option>
+        <option value="gor2">2 heroes vs a gor — the cheap case</option>
+      </select>
+    </div>
+    <div>
+      <label for="count">Fights</label>
+      <select id="count">
+        <option value="1000">1 000</option>
+        <option value="10000" selected>10 000</option>
+        <option value="100000">100 000</option>
+      </select>
+    </div>
+  </div>
+
+  <label style="margin-top:14px">Variants to measure</label>
+  <div class="checks">
+    <label><input type="checkbox" id="v-step" checked>
+      <span><strong>step() union</strong> — the literal contract: a fresh
+      <code>{awaiting}</code> object per yield</span></label>
+    <label><input type="checkbox" id="v-tight" checked>
+      <span><strong>tight loop</strong> — the same generator, no wrapper object</span></label>
+    <label><input type="checkbox" id="v-snap" checked>
+      <span><strong>+ round snapshots</strong> — a deep copy of the state every round</span></label>
+    <label><input type="checkbox" id="v-log" checked>
+      <span><strong>+ decision log</strong> — what modes <em>autopilot</em> and <em>play</em> pay</span></label>
+    <label><input type="checkbox" id="v-nomemo" checked>
+      <span><strong>memo off</strong> — does the expectations cache earn its place?</span></label>
+  </div>
+
+  <div class="btns">
+    <button id="run">Run the suite</button>
+    <button id="runplay" class="ghost">Play workload — 15 restarts</button>
+    <button id="runmicro" class="ghost">Suspension cost only</button>
+    <button id="check" class="ghost">Determinism check</button>
+  </div>
+  <div id="status">Idle.</div>
+  <progress id="bar" value="0" max="1" hidden></progress>
+</div>
+
+<h2>Results</h2>
+<div class="card">
+  <div class="scroll"><table id="results">
+    <thead><tr>
+      <th>Measurement</th><th>ms</th><th>spread</th><th>fights/s</th><th>µs/fight</th>
+      <th>rounds</th><th>yields</th><th>yields/round</th><th>vs baseline</th>
+    </tr></thead>
+    <tbody></tbody>
+  </table></div>
+  <div id="verdicts"></div>
+</div>
+
+<h2>Send this back</h2>
+<div class="card">
+  <p><small>The page is served over plain http on the LAN, so the clipboard API is unavailable.
+  Tap <em>Select all</em>, then copy by hand.</small></p>
+  <textarea id="out" readonly placeholder="Run something first."></textarea>
+  <div class="btns"><button id="selall" class="ghost">Select all</button></div>
+</div>
+
+</main>
+
+<script src="engine.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  /* Presets and cfgFor live in engine.js so the page and the headless node
+     runner measure exactly the same workload. */
+  var PRESETS = Spike.PRESETS;
+  var cfgFor = Spike.cfgFor;
+
+  /* --------------------------------------------------------------- dom -- */
+
+  var $ = function (id) { return document.getElementById(id); };
+  var tbody = $('results').querySelector('tbody');
+  var rows = [];
+  var notes = [];
+
+  function fmt(n, d) {
+    if (!isFinite(n)) return '—';
+    return n.toLocaleString('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d });
+  }
+
+  function addRow(r) {
+    rows.push(r);
+    var tr = document.createElement('tr');
+    var cells = [
+      r.name,
+      fmt(r.ms, 1),
+      r.spread ? fmt(100 * r.spread, 1) + '%' : '—',
+      r.fights ? fmt(r.fights / (r.ms / 1000), 0) : '—',
+      r.fights ? fmt(r.ms * 1000 / r.fights, 1) : '—',
+      r.rounds ? fmt(r.rounds, 0) : '—',
+      r.yields ? fmt(r.yields, 0) : '—',
+      r.rounds ? fmt(r.yields / r.rounds, 1) : '—',
+      r.rel || ''
+    ];
+    for (var i = 0; i < cells.length; i++) {
+      var td = document.createElement(i === 0 ? 'th' : 'td');
+      td.textContent = cells[i];
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+    renderOut();
+  }
+
+  function addVerdict(html) {
+    var d = document.createElement('div');
+    d.className = 'verdict';
+    d.innerHTML = html;
+    $('verdicts').appendChild(d);
+    notes.push(d.textContent.replace(/\s+/g, ' ').trim());
+    renderOut();
+  }
+
+  function clearAll() {
+    rows = []; notes = [];
+    tbody.innerHTML = '';
+    $('verdicts').innerHTML = '';
+  }
+
+  var status = $('status'), bar = $('bar');
+  function say(t) { status.textContent = t; }
+  function progress(v) {
+    if (v === null) { bar.hidden = true; return; }
+    bar.hidden = false; bar.value = v;
+  }
+  function paint() {
+    return new Promise(function (res) {
+      requestAnimationFrame(function () { setTimeout(res, 0); });
+    });
+  }
+  function busy(on) {
+    ['run', 'runplay', 'runmicro', 'check'].forEach(function (id) { $(id).disabled = on; });
+  }
+
+  /* ------------------------------------------------------------ device -- */
+
+  (function () {
+    var d = $('device');
+    var nav = navigator;
+    var items = [
+      ['user agent', nav.userAgent],
+      ['cores', nav.hardwareConcurrency || 'unknown'],
+      ['device memory', nav.deviceMemory ? nav.deviceMemory + ' GB' : 'unknown'],
+      ['screen', window.screen.width + '×' + window.screen.height +
+                 ' @ ' + (window.devicePixelRatio || 1) + '×'],
+      ['calibration', 'measuring…']
+    ];
+    items.forEach(function (kv) {
+      var dt = document.createElement('dt'); dt.textContent = kv[0];
+      var dd = document.createElement('dd'); dd.textContent = kv[1];
+      dd.id = 'dev-' + kv[0].replace(/\s/g, '');
+      d.appendChild(dt); d.appendChild(dd);
+    });
+    /* a plain integer-mixing loop, so phone and laptop numbers are comparable */
+    setTimeout(function () {
+      var t0 = performance.now(), x = 1;
+      for (var i = 0; i < 20000000; i++) { x = (Math.imul(x, 1103515245) + 12345) >>> 0; }
+      var ms = performance.now() - t0;
+      window.__calib = ms;
+      $('dev-calibration').textContent =
+        fmt(ms, 0) + ' ms for 20M integer ops  (a 2024 laptop is ~60–90 ms)' +
+        (x === 0 ? '' : '');
+    }, 60);
+  }());
+
+  /* ----------------------------------------------------------- runners -- */
+
+  /* Runs `count` fights in slices so the page keeps painting. Only the slices
+     themselves are timed, so the yields to the event loop are not counted. */
+  function runChunked(cfg, count, runSeed, onProgress) {
+    var acc = Spike.newAcc(cfg.heroes.length);
+    var counters = { yields: 0, rounds: 0, logEntries: 0 };
+    var i = 0, slice = 250, ms = 0;
+    return new Promise(function (resolve) {
+      function step() {
+        var to = Math.min(count, i + slice);
+        var t0 = performance.now();
+        Spike.runSlice(cfg, runSeed, i, to, acc, counters);
+        var dt = performance.now() - t0;
+        ms += dt;
+        i = to;
+        /* aim at ~60 ms of work per slice */
+        if (dt > 0) {
+          var scaled = Math.round(slice * (60 / dt));
+          slice = Math.max(50, Math.min(20000, scaled));
+        }
+        if (onProgress) onProgress(i / count);
+        if (i < count) setTimeout(step, 0);
+        else resolve({ ms: ms, acc: acc, counters: counters });
+      }
+      step();
+    });
+  }
+
+  /* Median of `repeats`, as bench-node.js does. The first phone run showed
+     every later row beating the baseline by ~28%, drift-check included — the
+     baseline had simply been measured cold. A single timing is worthless
+     here. */
+  function measure(name, cfg, count, seed, repeats) {
+    repeats = repeats || 3;
+    var times = [], last = null, k = 0;
+    function once() {
+      say('Running ' + name + ' … (' + (k + 1) + '/' + repeats + ')');
+      return paint().then(function () {
+        return runChunked(cfg, count, seed, function (f) {
+          progress((k + f) / repeats);
+        });
+      }).then(function (r) {
+        times.push(r.ms);
+        last = r;
+        k++;
+        return k < repeats ? once() : null;
+      });
+    }
+    return once().then(function () {
+      progress(null);
+      times.sort(function (a, b) { return a - b; });
+      return {
+        name: name, ms: times[times.length >> 1], fights: count,
+        spread: times.length > 1 ? (times[times.length - 1] - times[0]) / times[times.length >> 1] : 0,
+        rounds: last.counters.rounds, yields: last.counters.yields,
+        logEntries: last.counters.logEntries, acc: last.acc
+      };
+    });
+  }
+
+  /* Discarded: warms the JIT and fills the expectations cache, so the first
+     measured row is not paying for both. */
+  function warmUp(preset) {
+    say('Warming up …');
+    return paint().then(function () {
+      return runChunked(cfgFor(preset, { driver: 'step' }), 500, SEED, null);
+    });
+  }
+
+  var SEED = 0x5EED1234;
+
+  /* ----------------------------------------------------------- the suite -- */
+
+  function runSuite() {
+    clearAll();
+    busy(true);
+    var preset = $('preset').value;
+    var count = parseInt($('count').value, 10);
+    var baseline = null;
+
+    var jobs = [function () { return warmUp(preset); }];
+
+    /* the ladder, on the chosen fight, with the baseline configuration */
+    [1000, 10000, 100000].forEach(function (n) {
+      if (n > count) return;
+      jobs.push(function () {
+        return measure(PRESETS[preset].label + ' — ' + n.toLocaleString('en-GB') + ' fights',
+                       cfgFor(preset, { driver: 'step' }), n, SEED)
+          .then(function (r) {
+            if (n === count) baseline = r;
+            addRow(r);
+          });
+      });
+    });
+
+    /* the other two fights at the chosen count, for the spread */
+    Object.keys(PRESETS).forEach(function (k) {
+      if (k === preset) return;
+      jobs.push(function () {
+        return measure(PRESETS[k].label + ' — ' + count.toLocaleString('en-GB') + ' fights',
+                       cfgFor(k, { driver: 'step' }), count, SEED)
+          .then(addRow);
+      });
+    });
+
+    /* variants, all on the chosen fight and count */
+    if ($('v-tight').checked) {
+      jobs.push(function () {
+        return measure('tight loop (no union object)', cfgFor(preset, { driver: 'tight' }), count, SEED)
+          .then(function (r) { rel(r, baseline); addRow(r); });
+      });
+    }
+    if ($('v-snap').checked) {
+      jobs.push(function () {
+        return measure('+ round snapshots', cfgFor(preset, { driver: 'step', snapshots: true }), count, SEED)
+          .then(function (r) { rel(r, baseline); addRow(r); });
+      });
+    }
+    if ($('v-log').checked) {
+      jobs.push(function () {
+        return measure('+ decision log (autopilot / play)', cfgFor(preset, { driver: 'step', log: true }), count, SEED)
+          .then(function (r) {
+            rel(r, baseline);
+            addRow(r);
+            addVerdict('Decision log: <strong>' + fmt(r.logEntries, 0) + '</strong> entries over ' +
+                       fmt(count, 0) + ' fights — ' + fmt(r.logEntries / count, 1) + ' per fight. ' +
+                       'Mode <em>odds</em> writes none, which is why it is off there.');
+          });
+      });
+    }
+    /* the baseline again, before the memo-off row thrashes the cache, so
+       ordering drift is visible rather than folded into every figure above */
+    jobs.push(function () {
+      return measure('baseline again (drift check)', cfgFor(preset, { driver: 'step' }), count, SEED)
+        .then(function (r) { rel(r, baseline); addRow(r); });
+    });
+
+    if ($('v-nomemo').checked) {
+      jobs.push(function () {
+        Spike.setMemo(false);
+        return measure('expectations memo OFF', cfgFor(preset, { driver: 'step' }), Math.min(count, 2000), SEED, 1)
+          .then(function (r) {
+            Spike.setMemo(true);
+            var per = r.ms / r.fights;
+            var basePer = baseline ? baseline.ms / baseline.fights : NaN;
+            r.rel = isFinite(basePer) ? '×' + fmt(per / basePer, 1) + ' per fight' : '';
+            addRow(r);
+            addVerdict('Expectations memo: <strong>×' + fmt(per / basePer, 1) +
+                       '</strong> per fight without it. It is a pure function of a row shape, so the ' +
+                       'cache is free of the mid-battle-edit hazard that forbids memoising inside the engine.');
+          });
+      });
+    }
+
+    /* the suspension micro-benchmark, scaled to the measured yield count */
+    jobs.push(function () { return microBench(baseline); });
+
+    /* the verdict against the 400 ms debounce */
+    jobs.push(function () {
+      if (!baseline) return;
+      var ms = baseline.ms;
+      var ok = ms <= 400;
+      addVerdict('<strong>' + fmt(count, 0) + ' fights on this device: ' + fmt(ms, 0) + ' ms.</strong> ' +
+                 'Against the 400 ms debounce this is ' +
+                 (ok ? '<span class="ok">inside budget</span>' : '<span class="no">over budget</span>') +
+                 ' — the run ' + (ok ? 'finishes before the next keystroke would have restarted it.'
+                                     : 'is still going when the next keystroke restarts it.') +
+                 ' 100 000 fights extrapolates to ' + fmt(ms * (100000 / count) / 1000, 1) + ' s.');
+      var memo = Spike.memoStats();
+      addVerdict('Expectations cache: ' + fmt(memo.size, 0) + ' distinct row shapes, ' +
+                 fmt(memo.hit, 0) + ' hits to ' + fmt(memo.miss, 0) + ' misses (' +
+                 fmt(100 * memo.hit / (memo.hit + memo.miss), 1) + '% hit rate). ' +
+                 'The cache is bounded by the number of row shapes, not by the number of fights.');
+      var a = baseline.acc;
+      var w = Spike.wilson(a.win, a.fights);
+      addVerdict('Sanity check — the numbers are real: win chance ' + fmt(100 * w.p, 1) + '% ' +
+                 '(' + fmt(100 * w.lo, 1) + '–' + fmt(100 * w.hi, 1) + '), ' +
+                 'mean ' + fmt(a.roundsMean, 2) + ' rounds, ' +
+                 fmt(100 * a.aborted / a.fights, 1) + '% aborted.');
+    });
+
+    return jobs.reduce(function (p, j) { return p.then(j); }, Promise.resolve())
+      .then(function () { say('Done.'); busy(false); })
+      .catch(function (e) { say('ERROR: ' + (e && e.message ? e.message : e)); busy(false); throw e; });
+  }
+
+  function rel(r, baseline) {
+    if (!baseline) return;
+    var d = 100 * (r.ms - baseline.ms) / baseline.ms;
+    r.rel = (d >= 0 ? '+' : '') + fmt(d, 1) + '%';
+  }
+
+  /* ------------------------------------------------ suspension micro-bench */
+
+  function microBench(baseline) {
+    say('Measuring the suspension mechanism …');
+    return paint().then(function () {
+      var N = 3000000;
+      var t, tTight, tStep, tDirect;
+      /* warm */
+      Spike.micro.direct(200000); Spike.micro.yieldTight(200000); Spike.micro.yieldStep(200000);
+
+      t = performance.now(); Spike.micro.direct(N); tDirect = performance.now() - t;
+      t = performance.now(); Spike.micro.yieldTight(N); tTight = performance.now() - t;
+      t = performance.now(); Spike.micro.yieldStep(N); tStep = performance.now() - t;
+
+      addRow({ name: 'micro: direct call, no generator', ms: tDirect, fights: 0, rounds: 0, yields: N });
+      addRow({ name: 'micro: generator, tight next()', ms: tTight, fights: 0, rounds: 0, yields: N });
+      addRow({ name: 'micro: generator + step() union', ms: tStep, fights: 0, rounds: 0, yields: N });
+
+      var perYieldTight = (tTight - tDirect) / N * 1e6;   /* ns */
+      var perYieldStep = (tStep - tDirect) / N * 1e6;
+
+      var msg = 'One suspension costs <strong>' + fmt(perYieldTight, 1) + ' ns</strong> ' +
+                'over a direct call, or <strong>' + fmt(perYieldStep, 1) + ' ns</strong> with the ' +
+                '<code>step()</code> union object on top.';
+      if (baseline && baseline.yields) {
+        var totalTight = perYieldTight * baseline.yields / 1e6;
+        var totalStep = perYieldStep * baseline.yields / 1e6;
+        var pct = 100 * totalStep / baseline.ms;
+        msg += ' The baseline run made ' + fmt(baseline.yields, 0) + ' suspensions, so the mechanism ' +
+               'accounts for <strong>' + fmt(totalStep, 1) + ' ms of ' + fmt(baseline.ms, 0) + ' ms — ' +
+               fmt(pct, 1) + '%</strong> of the run. A fused path that removed the generator entirely ' +
+               'could therefore save at most ' + fmt(pct, 1) + '%, and would have to buy that with a ' +
+               'second implementation of the rules.';
+      }
+      addVerdict(msg);
+      progress(null);
+    });
+  }
+
+  /* --------------------------------------------------------- play workload */
+
+  function runPlay() {
+    clearAll();
+    busy(true);
+    var preset = $('preset').value;
+    var count = parseInt($('count').value, 10);
+    var cfg = cfgFor(preset, { driver: 'step' });
+    var RESTARTS = 15;
+    var each = [];
+
+    say('Play workload: ' + RESTARTS + ' restarts of ' + count + ' fights …');
+
+    var jobs = [function () { return warmUp(preset); }];
+    for (var k = 0; k < RESTARTS; k++) {
+      (function (k) {
+        jobs.push(function () {
+          /* 05: the run seed is HELD across debounced re-runs, so consecutive
+             results differ only by the configuration */
+          return runChunked(cfg, count, SEED, function (f) {
+            progress((k + f) / RESTARTS);
+          }).then(function (r) { each.push(r.ms); });
+        });
+      }(k));
+    }
+
+    return jobs.reduce(function (p, j) { return p.then(j); }, Promise.resolve())
+      .then(function () {
+        progress(null);
+        var total = each.reduce(function (a, b) { return a + b; }, 0);
+        var mean = total / each.length;
+        var max = Math.max.apply(null, each);
+        addRow({ name: 'play: ' + RESTARTS + ' restarts × ' + count.toLocaleString('en-GB'),
+                 ms: total, fights: count * RESTARTS, rounds: 0, yields: 0 });
+        addVerdict('A round of <em>play</em> restarts the run about ' + RESTARTS + ' times. ' +
+                   'Mean restart <strong>' + fmt(mean, 0) + ' ms</strong>, worst ' + fmt(max, 0) + ' ms, ' +
+                   'total <strong>' + fmt(total / 1000, 1) + ' s</strong> of compute for one round. ' +
+                   'The 400 ms debounce collapses bursts, so what matters is the single restart: ' +
+                   (mean <= 400
+                     ? '<span class="ok">each one finishes before the next</span>, so the number on the rail is never more than one keystroke stale.'
+                     : '<span class="no">each one is superseded before it finishes</span>, so the rail would show a visibly stale number for most of the round — the lever is the fight-count setting, not a play-specific default.'));
+        say('Done.'); busy(false);
+      })
+      .catch(function (e) { say('ERROR: ' + e.message); busy(false); throw e; });
+  }
+
+  /* ------------------------------------------------------ determinism check */
+
+  function runCheck() {
+    clearAll();
+    busy(true);
+    say('Determinism check …');
+    return paint().then(function () {
+      var preset = $('preset').value;
+      var N = 2000;
+      var a = Spike.newAcc(PRESETS[preset].heroes.length);
+      var b = Spike.newAcc(PRESETS[preset].heroes.length);
+      var c = Spike.newAcc(PRESETS[preset].heroes.length);
+      var ca = { yields: 0, rounds: 0, logEntries: 0 };
+      var cb = { yields: 0, rounds: 0, logEntries: 0 };
+      var cc = { yields: 0, rounds: 0, logEntries: 0 };
+
+      Spike.runSlice(cfgFor(preset, { driver: 'step' }), SEED, 0, N, a, ca);
+      Spike.runSlice(cfgFor(preset, { driver: 'step' }), SEED, 0, N, b, cb);
+      Spike.runSlice(cfgFor(preset, { driver: 'tight' }), SEED, 0, N, c, cc);
+
+      function sig(acc, ct) {
+        return [acc.win, acc.defeated, acc.withdrawal, acc.aborted,
+                acc.roundsMean.toFixed(9), ct.rounds, ct.yields].join('|');
+      }
+      var sa = sig(a, ca), sb = sig(b, cb), sc = sig(c, cc);
+
+      addVerdict('Same seed twice: ' +
+        (sa === sb ? '<span class="ok">identical</span>' : '<span class="no">DIFFERENT</span>') +
+        '. <code>step()</code> union vs tight loop: ' +
+        (sa === sc ? '<span class="ok">identical</span>' : '<span class="no">DIFFERENT</span>') +
+        '. Signature <code>' + sa + '</code>. ' +
+        'This is the shape the differential test would take if a fused path were ever built — ' +
+        'same seed, same outcomes, round for round.');
+
+      /* the expectations the rules document asserts */
+      var ok = Math.abs(Spike.archerEV(0, 1) - 3.5) < 1e-9 &&
+               Math.abs(Spike.archerEV(0, 2) - 4.25) < 1e-9 &&
+               Math.abs(Spike.archerEV(0, 3) - 4.6666666667) < 1e-6 &&
+               Math.abs(Spike.archerEV(0, 4) - 4.9444444444) < 1e-6 &&
+               Math.abs(Spike.archerEV(0, 5) - 5.1296296296) < 1e-6 &&
+               Math.abs(Spike.expValue(1, 1, false) - 8.6666666667) < 1e-6 &&
+               Math.abs(Spike.expValue(1, 2, true) - 12.2222222222) < 1e-4 &&
+               Math.abs(Spike.expValue(0, 3, true) - 6.3055555556) < 1e-3;
+      addVerdict('Expectations against the values GAME_RULES.md asserts (archer ladder ' +
+        '3.500 / 4.250 / 4.667 / 4.944 / 5.130, black die 8.667, two black with sums 12.222, ' +
+        'helm with three d6 6.306): ' +
+        (ok ? '<span class="ok">all match</span>' : '<span class="no">MISMATCH — the spike is wrong</span>') +
+        '. Measured: ' + [Spike.archerEV(0,1), Spike.archerEV(0,2), Spike.archerEV(0,3),
+                          Spike.archerEV(0,4), Spike.archerEV(0,5)].map(function(x){return x.toFixed(3);}).join(' / ') +
+        ', ' + Spike.expValue(1,1,false).toFixed(3) +
+        ', ' + Spike.expValue(1,2,true).toFixed(3) +
+        ', ' + Spike.expValue(0,3,true).toFixed(3) + '.');
+
+      say('Done.'); busy(false);
+    }).catch(function (e) { say('ERROR: ' + e.message); busy(false); throw e; });
+  }
+
+  /* -------------------------------------------------------------- output -- */
+
+  function renderOut() {
+    var L = [];
+    L.push('## Perf spike results');
+    L.push('');
+    L.push('- device: ' + navigator.userAgent);
+    L.push('- cores: ' + (navigator.hardwareConcurrency || '?') +
+           ', memory: ' + (navigator.deviceMemory || '?') + ' GB');
+    L.push('- calibration (20M integer ops): ' +
+           (window.__calib ? window.__calib.toFixed(0) + ' ms' : 'n/a'));
+    L.push('- preset: ' + PRESETS[$('preset').value].label + ', count: ' + $('count').value);
+    L.push('');
+    L.push('| measurement | ms | spread | fights/s | us/fight | rounds | yields | y/round | vs base |');
+    L.push('| --- | --: | --: | --: | --: | --: | --: | --: | --: |');
+    rows.forEach(function (r) {
+      L.push('| ' + r.name + ' | ' + fmt(r.ms, 1) + ' | ' +
+        (r.spread ? fmt(100 * r.spread, 1) + '%' : '-') + ' | ' +
+        (r.fights ? fmt(r.fights / (r.ms / 1000), 0) : '-') + ' | ' +
+        (r.fights ? fmt(r.ms * 1000 / r.fights, 1) : '-') + ' | ' +
+        (r.rounds ? fmt(r.rounds, 0) : '-') + ' | ' +
+        (r.yields ? fmt(r.yields, 0) : '-') + ' | ' +
+        (r.rounds ? fmt(r.yields / r.rounds, 1) : '-') + ' | ' +
+        (r.rel || '-') + ' |');
+    });
+    L.push('');
+    notes.forEach(function (n) { L.push('- ' + n); });
+    $('out').value = L.join('\n');
+  }
+
+  /* --------------------------------------------------------------- wire -- */
+
+  $('run').addEventListener('click', runSuite);
+  $('runplay').addEventListener('click', runPlay);
+  $('runmicro').addEventListener('click', function () {
+    clearAll(); busy(true);
+    microBench(null).then(function () { say('Done.'); busy(false); });
+  });
+  $('check').addEventListener('click', runCheck);
+  $('selall').addEventListener('click', function () {
+    var t = $('out'); t.focus(); t.select(); t.setSelectionRange(0, t.value.length);
+  });
+}());
+</script>
+</body>
+</html>
