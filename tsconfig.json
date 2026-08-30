@@ -6,11 +6,16 @@
     "moduleResolution": "bundler",
     "strict": true,
     "noUncheckedIndexedAccess": true,
+    "noEmit": true,
+    "resolveJsonModule": true,
+    // The Paraglide vite plugin emits plain, type-free .js (spec §15.1); allowJs lets TypeScript
+    // infer its exports instead of falling back to implicit `any` under strict.
+    "allowJs": true,
     "verbatimModuleSyntax": true,
     "isolatedModules": true,
     "skipLibCheck": true,
     "types": ["vite/client"]
   },
   "include": ["src/**/*.ts", "src/**/*.svelte"],
-  "exclude": ["node_modules", "dist", ".scratch"]
+  "exclude": ["node_modules", "dist", ".scratch", "src/i18n/paraglide"]
 }

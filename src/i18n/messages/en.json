@@ -1,0 +1,6 @@
+{
+  "$schema": "https://inlang.com/schema/inlang-message-format",
+  "mode_odds": "Odds",
+  "mode_autopilot": "Autopilot",
+  "mode_play": "Play"
+}

@@ -1,4 +1,5 @@
 /// <reference types="vitest/config" />
+import { paraglideVitePlugin } from '@inlang/paraglide-js';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
@@ -18,7 +19,17 @@ export default defineConfig(({ command }) => ({
       command === 'serve' ? `${packageJson.version}+dev` : packageJson.version,
     ),
   },
-  plugins: [tailwindcss(), svelte()],
+  plugins: [
+    tailwindcss(),
+    // Locale strategy (spec §15.1): localStorage → preferredLanguage → baseLocale, no locale in
+    // the URL. Both locales compile into the bundle together — nothing here is lazy-loaded.
+    paraglideVitePlugin({
+      project: './project.inlang',
+      outdir: './src/i18n/paraglide',
+      strategy: ['localStorage', 'preferredLanguage', 'baseLocale'],
+    }),
+    svelte(),
+  ],
   test: {
     projects: [
       {
@@ -36,6 +47,7 @@ export default defineConfig(({ command }) => ({
           environment: 'jsdom',
           include: ['src/**/*.{test,spec}.ts'],
           exclude: ['src/engine/**'],
+          setupFiles: ['./src/vitest.setup.ts'],
         },
       },
     ],
