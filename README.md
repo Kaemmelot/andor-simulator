@@ -19,3 +19,25 @@ implementation detail — no architecture, no code, just the vocabulary.
 
 [`.scratch/andor-simulator/`](.scratch/andor-simulator/README.md) holds the planning work for this
 project: a wayfinder map and its tickets. See the README there for what each file and folder is.
+
+## Development
+
+Requires Node >=22 and pnpm (see `packageManager` in `package.json`; run via `corepack enable`).
+
+```sh
+pnpm install
+pnpm dev     # serves the app
+pnpm check   # svelte-check + eslint + prettier --check + vitest run
+pnpm format  # prettier --write
+```
+
+A subpath deployment needs no code change: `BASE_PATH=/andor/ pnpm build`.
+
+### No leading-slash URLs
+
+`BASE_PATH` (default `/`) is the one build-time variable a subpath deployment needs. No code under
+`src/` may hardcode a leading-slash URL (`/fonts/...`, `/manifest.json`, ...) — derive it from
+`import.meta.env.BASE_URL` instead, so a subpath deployment needs no code change. ESLint flags
+string literals that look like absolute paths under `src/` (see `eslint.config.js`). The one
+exception is `index.html`'s own `<script src="/src/main.ts">`, which is Vite's own convention and
+gets rewritten for `BASE_PATH` at build time — see the comment there.

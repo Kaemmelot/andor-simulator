@@ -1,0 +1,7 @@
+dist
+node_modules
+pnpm-lock.yaml
+.scratch/
+
+# Design docs are hand-formatted prose, not code — Prettier's Markdown reflow fights that.
+*.md

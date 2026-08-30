@@ -1,0 +1,7 @@
+@import 'tailwindcss';
+
+@theme {
+  --*: initial;
+}
+
+/* @font-face declarations land here once public/fonts/ holds the two woff2 files (§2.2). */
