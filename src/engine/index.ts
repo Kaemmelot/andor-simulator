@@ -24,6 +24,8 @@ export type {
   PolicySettings,
   Rationale,
   RetreatValue,
+  RoundProgress,
+  RoundProgressHero,
   RunestoneValue,
   SetupInputs,
   ShieldValue,
@@ -77,3 +79,9 @@ export {
   expectedValue,
 } from './expectations';
 export type { ArcherStoppingRow } from './expectations';
+
+// `validate` is UI-facing and is re-exported here because `ui/*` may reach the engine through this
+// file only (spec §2.3, §5.11). This is a barrel re-export and not a dependency: no engine module
+// imports `validate`, so nothing the engine does can ever wait on a verdict from it (spec §6).
+export { hasBlockingError, validate } from './validate';
+export type { Issue, IssueCode, IssueSeverity, IssueTarget } from './validate';

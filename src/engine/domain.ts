@@ -57,6 +57,11 @@ export interface DiceTable {
   counts: [number, number | null, number | null];
 }
 
+/** A hero's own-dice row as a `DiceTable` — every hero rolls plain d6s (GAME_RULES.md §6). */
+export function heroDiceTable(kind: HeroKind): DiceTable {
+  return { die: 'd6', counts: HERO_BOARDS[kind].dieCounts };
+}
+
 export type HealthShape =
   { unit: 'willpower'; startingValue: number } | { unit: 'lives'; startingValue: 5 };
 

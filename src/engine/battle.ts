@@ -13,6 +13,7 @@ import {
   type DiceTable,
   HERO_BOARDS,
   type HeroKind,
+  heroDiceTable,
 } from './domain';
 import {
   brewDoubledValue,
@@ -144,6 +145,35 @@ export type BrewValue = 'drink' | 'decline';
 export type HerbValue = { decision: 'none' } | { decision: 'use'; tokenIndex: number };
 export type ShieldValue = 'shield' | 'no-shield';
 
+/**
+ * One participating hero as the round currently has him (spec §7.3, §10.5). Everything here is
+ * *round* state rather than *battle* state: the overtime cost of `R1b` has already come out of the
+ * willpower, `strModifier` already carries a herb spent this round, and `dieValue` is `null` until
+ * that hero's roll is settled. A decision point carries it because it cannot be recovered from the
+ * round-start `BattleState` — which is what keeps `policy` a pure function of `(point, state)`
+ * without the engine ever having to know that a policy exists.
+ */
+export interface RoundProgressHero {
+  hero: HeroKind;
+  strength: number;
+  /** Includes a herb bonus already spent this round. */
+  strModifier: number;
+  currentWillpower: number;
+  wpModifier: number;
+  /** `items.helm` *and* the board — an inert helm is legal and reads false here (spec §6). */
+  helmActive: boolean;
+  runeStones: boolean;
+  /** `null` = has not rolled yet, so only an expectation is available for him. */
+  dieValue: number | null;
+}
+
+export interface RoundProgress {
+  /** Every hero still participating after `R1`, in hero order. */
+  heroes: RoundProgressHero[];
+  /** +4 per ally, unconditional and attached to no hero (spec §4.5). */
+  allyBonus: number;
+}
+
 export type DecisionPoint =
   | {
       id: 'DP-RETREAT';
@@ -162,7 +192,15 @@ export type DecisionPoint =
       willpowerAfterCost: number;
       legalOptions: OvertimeValue[];
     }
-  | { id: 'DP-RUNESTONE'; round: number; hero: HeroKind; legalOptions: RunestoneValue[] }
+  | {
+      id: 'DP-RUNESTONE';
+      round: number;
+      hero: HeroKind;
+      /** His own-dice row, read from effective willpower *after* any overtime cost (spec §5.7). */
+      diceCount: number;
+      helmActive: boolean;
+      legalOptions: RunestoneValue[];
+    }
   | {
       id: 'DP-ARCHER-STOP';
       round: number;
@@ -178,6 +216,13 @@ export type DecisionPoint =
       hero: HeroKind;
       ownerHero: HeroKind;
       keptDice: number[];
+      /** Which die the owner is rolling — a rune-stone carrier rolls the large black one. */
+      die: Die;
+      /** The owner's dice still to roll after `keptDice`; always 0 once the archer has kept. */
+      diceRemaining: number;
+      /** The owner's, not the wizard's: the flip lands on the owner's row. */
+      helmActive: boolean;
+      roundProgress: RoundProgress;
       legalOptions: WizardFlipValue[];
     }
   | {
@@ -187,6 +232,8 @@ export type DecisionPoint =
       highestSingle: number;
       resolvedValue: number;
       doubledValue: number;
+      /** This hero's own `dieValue` is still `null` here — the brew is what settles it. */
+      roundProgress: RoundProgress;
       legalOptions: BrewValue[];
     }
   | {
@@ -194,6 +241,8 @@ export type DecisionPoint =
       round: number;
       hero: HeroKind;
       availableTokens: { tokenIndex: number; bonus: 3 | 4 }[];
+      /** This hero's own `dieValue` is settled by now; the herb lands on his strength. */
+      roundProgress: RoundProgress;
       legalOptions: HerbValue[];
     }
   | {
@@ -277,10 +326,6 @@ export function effectiveCreatureWillpower(creature: CreatureState): number {
   return creature.health.current + creature.wpModifier;
 }
 
-function heroDiceTable(kind: HeroKind): DiceTable {
-  return { die: 'd6', counts: HERO_BOARDS[kind].dieCounts };
-}
-
 function sameValue(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
@@ -339,12 +384,38 @@ interface RoundLoopState {
   round: number;
   log: LogEntry[];
   wizardFlipUsed: boolean;
+  /** Resolved die value per hero, filled in as `R3` walks the hero order. */
+  dieValues: Map<HeroKind, number>;
+}
+
+function helmActiveFor(hero: HeroState): boolean {
+  return hero.items.helm && HERO_BOARDS[hero.kind].helmEffective;
+}
+
+/** The round as it stands right now, for the decision points that need it (spec §7.2, §7.3). */
+function roundProgressOf(loop: RoundLoopState): RoundProgress {
+  return {
+    allyBonus: (loop.allies.thorald ? 4 : 0) + (loop.allies.dwarves ? 4 : 0),
+    heroes: loop.heroes
+      .filter((hero) => hero.participating)
+      .map((hero) => ({
+        hero: hero.kind,
+        strength: hero.strength,
+        strModifier: hero.strModifier,
+        currentWillpower: hero.currentWillpower,
+        wpModifier: hero.wpModifier,
+        helmActive: helmActiveFor(hero),
+        runeStones: hero.items.runeStones,
+        dieValue: loop.dieValues.get(hero.kind) ?? null,
+      })),
+  };
 }
 
 function* offerWizardFlip(
   loop: RoundLoopState,
   ownerHero: HeroState,
   die: Die,
+  diceRemaining: number,
   keptFaces: number[],
 ): Generator<DecisionPoint, void, Answer> {
   if (loop.wizardFlipUsed) return;
@@ -361,6 +432,10 @@ function* offerWizardFlip(
     hero: wizard.kind,
     ownerHero: ownerHero.kind,
     keptDice: [...keptFaces],
+    die,
+    diceRemaining,
+    helmActive: helmActiveFor(ownerHero),
+    roundProgress: roundProgressOf(loop),
     legalOptions,
   };
   expectId(answer, 'DP-WIZARD-FLIP');
@@ -381,6 +456,8 @@ function* rollHeroRow(
 ): Generator<DecisionPoint, { die: Die; faces: number[] }, Answer> {
   const board = HERO_BOARDS[hero.kind];
 
+  const ownDiceCount = diceCountForWillpower(heroDiceTable(hero.kind), effectiveWillpower(hero));
+
   let useBlackDie = false;
   if (hero.items.runeStones) {
     const legalOptions: RunestoneValue[] = ['own-dice', 'black-die'];
@@ -388,6 +465,8 @@ function* rollHeroRow(
       id: 'DP-RUNESTONE',
       round: loop.round,
       hero: hero.kind,
+      diceCount: ownDiceCount,
+      helmActive: helmActiveFor(hero),
       legalOptions,
     };
     expectId(answer, 'DP-RUNESTONE');
@@ -397,9 +476,7 @@ function* rollHeroRow(
   }
 
   const die: Die = useBlackDie ? 'black' : 'd6';
-  const diceCount = useBlackDie
-    ? 1
-    : diceCountForWillpower(heroDiceTable(hero.kind), effectiveWillpower(hero));
+  const diceCount = useBlackDie ? 1 : ownDiceCount;
 
   const keptFaces: number[] = [];
   let diceRolled = 0;
@@ -429,7 +506,9 @@ function* rollHeroRow(
 
     if (keep) {
       keptFaces.push(face);
-      yield* offerWizardFlip(loop, hero, die, keptFaces);
+      // The archer keeps exactly one die and his row ends there, so nothing of his is still to
+      // come however many dice his band nominally holds.
+      yield* offerWizardFlip(loop, hero, die, board.rollsOneAtATime ? 0 : diceRemaining, keptFaces);
       if (board.rollsOneAtATime) break;
     }
   }
@@ -510,12 +589,12 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
   }
 
   // R3 — each participating hero resolves his own roll
-  const heroDieValues = new Map<HeroKind, number>();
+  const heroDieValues = loop.dieValues;
   for (const hero of loop.heroes) {
     if (!hero.participating) continue;
 
     const { faces } = yield* rollHeroRow(loop, hero);
-    const helmActive = hero.items.helm && HERO_BOARDS[hero.kind].helmEffective;
+    const helmActive = helmActiveFor(hero);
     const resolvedValue = resolveDieValue(faces, helmActive);
 
     let dieValue = resolvedValue;
@@ -530,6 +609,7 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
         highestSingle: highest,
         resolvedValue,
         doubledValue,
+        roundProgress: roundProgressOf(loop),
         legalOptions,
       };
       expectId(answer, 'DP-BREW');
@@ -559,6 +639,7 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
         round,
         hero: hero.kind,
         availableTokens,
+        roundProgress: roundProgressOf(loop),
         legalOptions,
       };
       expectId(answer, 'DP-HERB');
@@ -709,6 +790,7 @@ export function step(state: BattleState, answer?: Answer): StepResult {
     round,
     log: [],
     wizardFlipUsed: false,
+    dieValues: new Map(),
   };
   const generator = runRound(loop);
 
