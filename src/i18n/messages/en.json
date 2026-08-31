@@ -2,5 +2,14 @@
   "$schema": "https://inlang.com/schema/inlang-message-format",
   "mode_odds": "Odds",
   "mode_autopilot": "Autopilot",
-  "mode_play": "Play"
+  "mode_play": "Play",
+  "track_willpower_label": "Willpower",
+  "track_strength_label": "Strength",
+  "track_value_of_max": "{value} of {max}",
+  "track_dice_note": "{count} dice",
+  "track_dice_legend_first": "{from}-{to}: {count} dice",
+  "track_dice_legend_rest": "{from}-{to}: {count}",
+  "numberfield_hours_label": "Hours",
+  "numberfield_decrease": "Decrease {field}",
+  "numberfield_increase": "Increase {field}"
 }

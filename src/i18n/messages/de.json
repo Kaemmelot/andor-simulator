@@ -2,5 +2,14 @@
   "$schema": "https://inlang.com/schema/inlang-message-format",
   "mode_odds": "Chancen",
   "mode_autopilot": "Autopilot",
-  "mode_play": "Spielen"
+  "mode_play": "Spielen",
+  "track_willpower_label": "Willenskraft",
+  "track_strength_label": "Stärke",
+  "track_value_of_max": "{value} von {max}",
+  "track_dice_note": "{count} Würfel",
+  "track_dice_legend_first": "{from}-{to}: {count} Würfel",
+  "track_dice_legend_rest": "{from}-{to}: {count}",
+  "numberfield_hours_label": "Stunden",
+  "numberfield_decrease": "{field} verringern",
+  "numberfield_increase": "{field} erhöhen"
 }

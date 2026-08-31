@@ -1,10 +1,62 @@
 <script lang="ts">
   import { DEFAULT_TEXT_SIZE_PX } from './config';
+  import { diceCountForWillpower, HERO_BOARDS, type DiceTable } from './engine';
+  import { m } from './i18n';
+  import NumberField from './ui/NumberField.svelte';
+  import Track from './ui/Track.svelte';
+  import type { TrackBand } from './ui/track';
 
   // A proof-of-legibility page (ticket 11, spec §13.8–§13.10) — not the app's real shell, which
   // ticket 13 builds on top of state's Settings. `theme` and `size` read from the URL so the
   // render harness can drive every combination without a settings store to wire up yet.
   const TEXT_SIZES = [16, 18, 21, 24] as const;
+
+  // A live demo of the two hand-built controls (ticket 12, spec §13.2, §13.3, §13.10), so the
+  // render harness's screenshots and contrast pass exercise them until ticket 14 wires the real
+  // hero and creature panels. The warrior's own dice row (GAME_RULES.md §6, HERO_BOARDS.warrior)
+  // stands in for "some hero's willpower track" here.
+  //
+  // The row grouping (7 cells) and the die-count bands are deliberately *not* the same numbers.
+  // Spec §13.2's own written-key example ("1–7: 2 dice  8–14: 3  15–20: 4") uses the row-of-7
+  // boundary for the bands too, but that disagrees with GAME_RULES.md §6's actual table ("1–6 WP
+  // | 7–13 WP | 14–20 WP") and with `willpowerBand`/`HERO_BOARDS`, both already shipped and
+  // fixture-tested (ticket 04). The die count genuinely changes at 7 and 14, not at 8 and 15, so
+  // the band colours and the legend below follow the engine's boundary; only the *row* break — a
+  // pure touch-target concern — lands on the 7/14 the ticket describes.
+  const WILLPOWER_MIN = 1;
+  const WILLPOWER_MAX = 20;
+  const STRENGTH_MIN = 1;
+  const STRENGTH_MAX = 14;
+
+  const warriorTable: DiceTable = { die: 'd6', counts: HERO_BOARDS.warrior.dieCounts };
+  const [lo, mid, hi] = HERO_BOARDS.warrior.dieCounts;
+
+  const willpowerBands: TrackBand[] = [
+    { upTo: 6, color: 'var(--color-band-lo)' },
+    { upTo: 13, color: 'var(--color-band-mid)' },
+    { upTo: 20, color: 'var(--color-band-hi)' },
+  ];
+
+  const willpowerLegend = [
+    m.track_dice_legend_first({ from: 1, to: 6, count: lo }),
+    m.track_dice_legend_rest({ from: 7, to: 13, count: mid }),
+    m.track_dice_legend_rest({ from: 14, to: 20, count: hi }),
+  ].join('  ');
+
+  function willpowerValueText(value: number): string {
+    const count = diceCountForWillpower(warriorTable, value);
+    const of = m.track_value_of_max({ value, max: WILLPOWER_MAX });
+    const dice = m.track_dice_note({ count });
+    return `${of} — ${dice}`;
+  }
+
+  function strengthValueText(value: number): string {
+    return m.track_value_of_max({ value, max: STRENGTH_MAX });
+  }
+
+  let willpower = $state(11);
+  let strength = $state(7);
+  let hours = $state(3);
 
   const params = new URLSearchParams(window.location.search);
   const requestedTheme = params.get('theme');
@@ -60,6 +112,38 @@
         </button>
       {/each}
     </fieldset>
+  </div>
+
+  <div class="panel flex flex-col gap-5 p-4">
+    <Track
+      min={WILLPOWER_MIN}
+      max={WILLPOWER_MAX}
+      value={willpower}
+      label={m.track_willpower_label()}
+      bands={willpowerBands}
+      legend={willpowerLegend}
+      valueText={willpowerValueText}
+      onchange={(next) => (willpower = next)}
+    />
+
+    <Track
+      min={STRENGTH_MIN}
+      max={STRENGTH_MAX}
+      value={strength}
+      label={m.track_strength_label()}
+      valueText={strengthValueText}
+      onchange={(next) => (strength = next)}
+    />
+
+    <NumberField
+      value={hours}
+      min={0}
+      max={99}
+      label={m.numberfield_hours_label()}
+      decreaseLabel={m.numberfield_decrease({ field: m.numberfield_hours_label() })}
+      increaseLabel={m.numberfield_increase({ field: m.numberfield_hours_label() })}
+      onchange={(next) => (hours = next)}
+    />
   </div>
 </main>
 
