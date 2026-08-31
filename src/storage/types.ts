@@ -1,0 +1,111 @@
+// The persisted schema (spec §14.3, §14.4) — every shape written to or read from IndexedDB.
+// Deliberately self-contained: `StoredAggregate` restates `stats.Aggregate`'s numbers-only shape
+// structurally rather than importing it, because storage may only import engine and protocol
+// types (spec §2.3) and a persisted record must not shift shape just because `stats` refactors
+// internally.
+
+import type { BattleOutcome, BattleState, HeroKind, LogEntry } from '../engine';
+import type { DoneReason, Stopping } from '../protocol';
+
+export type BattleMode = 'odds' | 'autopilot' | 'play';
+
+/** One win-chance reading per round, spec §8.7. */
+export interface TracePoint {
+  round: number;
+  winChance: number;
+  halfWidth: number;
+}
+
+/** A Welford accumulator's state, restated structurally — see the module comment. */
+export interface StoredWelfordState {
+  n: number;
+  mean: number;
+  m2: number;
+}
+
+export interface StoredHeroAggregate {
+  kind: HeroKind;
+  knockOuts: number;
+  willpower: StoredWelfordState;
+}
+
+/** §8.5's payload, numbers only, plus the provenance §14.5 hangs off `aggregate.appVersion`. */
+export interface StoredAggregate {
+  /** The version that COMPUTED these numbers (spec §14.5) — the mismatch notice keys off this. */
+  appVersion: string;
+  staleness: 'current' | 'stale';
+  fightsRun: number;
+  outcomeCounts: Record<BattleOutcome, number>;
+  heroes: StoredHeroAggregate[];
+  itemLossFights: number;
+  roundHistogram: number[];
+  firstFightIndex: Record<BattleOutcome, number | null>;
+}
+
+/** `reason` is `DoneReason` plus the one `CancelReason` a stopped-but-kept run can carry (spec
+ *  §11.4, §14.4): a `user-stopped` run still gets an autosave with its partial numbers. */
+export interface RunRecord {
+  runSeed: number;
+  fightsRun: number;
+  elapsedMs: number;
+  reason: DoneReason | 'user-stopped';
+  stopping: Stopping;
+}
+
+/**
+ * The `live` store's single record — exactly the eight fields spec §14.3 lists for it: "carries
+ * `BattleState`, the snapshot list, this round's answers, the decision log, the win-chance trace,
+ * the last aggregate, the current mode, and `appVersion`". Listed explicitly, not derived from
+ * `HistoryEntry` by omission — `HistoryEntry` also carries `run`, which §14.3 does not list here
+ * (a `RunRecord` describes a *finished* run's provenance; the live document is mid-fight), and
+ * deriving by `Omit` would silently let a future `HistoryEntry`-only field leak into the live
+ * record.
+ */
+export interface LiveRecord {
+  /** The version that last wrote this record (spec §14.5) — "last written by". */
+  appVersion: string;
+  mode: BattleMode;
+  /** `'odds'`: the round-0 configuration. */
+  state: BattleState;
+  /** Per round; `[]` for `'odds'`. */
+  snapshots: BattleState[];
+  /** Answers given so far in the unfinished round. */
+  pendingAnswers: LogEntry[];
+  /** `[]` for `'odds'`. */
+  decisionLog: LogEntry[];
+  /** `[]` for `'odds'` only (spec §8.7). */
+  winChanceTrace: TracePoint[];
+  /** `null` IS staleness `'absent'` (spec §14.4). */
+  aggregate: StoredAggregate | null;
+}
+
+/**
+ * One entry type for all three modes (spec §14.4) — optional-by-mode fields are left `null` /
+ * `[]` rather than branched into a discriminated union, so every reader can get at `savedAt`,
+ * `name` and `mode` without first switching on `mode`. Everything a `LiveRecord` carries, plus
+ * history-only bookkeeping (`id`, `savedAt`, `name`, `origin`) and `run` — a finished run's
+ * provenance, which only a saved *history* entry can have.
+ */
+export interface HistoryEntry extends LiveRecord {
+  /** `autoIncrement`; newest = highest (spec §14.3). */
+  id: number;
+  savedAt: number;
+  name: string | null;
+  origin: 'manual' | 'auto';
+  /** The version that CREATED this entry (spec §14.5) — immutable, never null. Overrides
+   *  `LiveRecord.appVersion`'s "last written by" meaning: a history entry is never rewritten. */
+  appVersion: string;
+  run: RunRecord | null;
+}
+
+/** Preferences that outlive a battle (spec §14.9) — mode and policy defaults live on the battle
+ *  state itself and are never duplicated here. */
+export type SettingKey =
+  | 'locale'
+  | 'theme'
+  | 'textSizePx'
+  | 'manualFightCount'
+  | 'autoRunPrecision'
+  | 'autoRunDelayMs'
+  | 'timeBudgetMs'
+  | 'advancedDisclosureOpen';
