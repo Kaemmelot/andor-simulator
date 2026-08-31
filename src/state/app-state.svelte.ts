@@ -1,0 +1,702 @@
+// The composition root (spec §10): the one module that ties the engine, the worker client and
+// storage into a single live battle, with Svelte 5 runes as its reactivity layer. Every mutating
+// entry point funnels through the same handful of private choke points — `beforeMutate` (adopt,
+// spec §14.2), `afterMutation` (persist + invalidate, spec §11.8, §14.6) — so "one invalidation
+// rule, stated once" is a fact about the code, not just the spec prose.
+
+import { APP_VERSION, DEFAULT_DEBOUNCE_MS } from '../config';
+import {
+  type Answer,
+  type BattleState,
+  type DecisionPoint,
+  type Issue,
+  type LogEntry,
+  type StepResult,
+  hasBlockingError as computeHasBlockingError,
+  reseed,
+  step as engineStep,
+  validate,
+} from '../engine';
+// `policy` is deliberately reached past `engine/index.ts` (spec §2.3 does not gate `state`'s
+// engine access the way it gates `ui`'s) — the same seam `worker/sim.worker.ts` uses to drive
+// `autopilot`'s auto-answered rounds.
+import { policy } from '../engine/policy';
+import { isLocale, setLocale } from '../i18n';
+import type { CancelReason, DoneReason, Stopping, WorkerToMainMessage } from '../protocol';
+import type { Aggregate } from '../stats';
+import {
+  type AndorStorage,
+  type BattleMode,
+  type HistoryEntry,
+  type LiveRecord,
+  type RunRecord,
+  type SettingKey,
+  type StoredAggregate,
+  type TracePoint,
+  openStorage,
+} from '../storage';
+import { type WorkerClient, createWorkerClient } from '../worker/client';
+import { createDefaultBattleState } from './bootstrap';
+import { autoRunStopping, manualStopping, toLogEntry, toStoredAggregate } from './run';
+import { DEFAULT_SETTINGS, type Settings, hydrateSettings } from './settings';
+
+export type { Settings, Theme } from './settings';
+
+export interface RunStatus {
+  kind: 'idle' | 'running' | 'done';
+  runId: number | null;
+  isManual: boolean;
+  fightsCompleted: number;
+  reason: DoneReason | 'user-stopped' | null;
+}
+
+export interface WorkerError {
+  message: string;
+  fightIndex: number;
+  fightSeed: number;
+}
+
+export interface AppState {
+  readonly mode: BattleMode;
+  /** The current live battle — mid-round progress included (spec §11.6). */
+  readonly battleState: BattleState;
+  /** Per round-boundary, for step-back; `[]` while the live battle is still at round 0. */
+  readonly snapshots: BattleState[];
+  readonly pendingAnswers: LogEntry[];
+  readonly decisionLog: LogEntry[];
+  readonly winChanceTrace: TracePoint[];
+  readonly aggregate: StoredAggregate | null;
+  readonly lastRun: RunRecord | null;
+  /** `odds`'s working document (spec §14.1) — the round-0 snapshot, or `battleState` itself while
+   *  the live battle has not yet left round 0. */
+  readonly configState: BattleState;
+  readonly issues: Issue[];
+  readonly hasBlockingError: boolean;
+  readonly settings: Settings;
+  /** The entry currently being previewed (spec §14.2); `null` when showing the live battle. */
+  readonly viewingEntry: HistoryEntry | null;
+  readonly run: RunStatus;
+  readonly workerAvailable: boolean;
+  readonly lastError: WorkerError | null;
+  /** A higher-major-`schemaVersion` live record was loaded read-only (spec §5.9, §14.8) — every
+   *  mutating method is still callable, but nothing about that is safe; callers should gate on it. */
+  readonly readOnly: boolean;
+
+  setMode(mode: BattleMode): void;
+  /** Edits `configState` in place (spec §14.1's "editing in `odds` at round 0 edits the live state
+   *  directly", generalised to "whichever object is currently the round-0 document"). */
+  editConfig(updater: (state: BattleState) => BattleState): void;
+  /** Edits the live, mid-fight `battleState` (round-sheet edits in `play` / `autopilot`); falls
+   *  back to `editConfig` in `odds`, which has no separate mid-fight document. */
+  editBattleState(updater: (state: BattleState) => BattleState): void;
+  /** Advances the round by one decision, human-driven. Throws in `odds`, which never steps. */
+  step(answer?: Answer): StepResult;
+  /** Plays the current round to its end, auto-answering every decision with the auto-policy.
+   *  Valid only in `autopilot`. */
+  autopilotStep(): StepResult;
+  /** Draws a fresh run seed and starts a manual run (spec §11.7, §12.1) — the only user action
+   *  that ever draws one mid-session. No-op while `hasBlockingError`. */
+  runManual(): void;
+  /** Asks the current run to stop, keeping its partial numbers (spec §11.9). */
+  cancelRun(): void;
+  /** Opens a history entry as a preview; the live state is untouched until the first edit or step
+   *  (spec §14.2). */
+  openHistoryEntry(id: number): Promise<void>;
+  /** Leaves the preview without adopting it — the live state was never touched, so there is
+   *  nothing to undo. */
+  returnToLive(): void;
+  setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void;
+  /** Unsubscribes from the worker and clears pending timers. */
+  destroy(): void;
+}
+
+const EMPTY_RUN: RunStatus = {
+  kind: 'idle',
+  runId: null,
+  isManual: false,
+  fightsCompleted: 0,
+  reason: null,
+};
+
+function makeLiveRecordShape(source: {
+  mode: BattleMode;
+  battleState: BattleState;
+  snapshots: BattleState[];
+  pendingAnswers: LogEntry[];
+  decisionLog: LogEntry[];
+  winChanceTrace: TracePoint[];
+  aggregate: StoredAggregate | null;
+}): LiveRecord {
+  return {
+    appVersion: APP_VERSION,
+    mode: source.mode,
+    state: source.battleState,
+    snapshots: source.snapshots,
+    pendingAnswers: source.pendingAnswers,
+    decisionLog: source.decisionLog,
+    winChanceTrace: source.winChanceTrace,
+    aggregate: source.aggregate,
+  };
+}
+
+/** `state.roundAnswers` already carries this round's replay-worth of answers (spec §5.3): a
+ *  hydrated document mid-round has to run them back through the engine once to recover the
+ *  `DecisionPoint` the round is actually paused on. A round-boundary document (`roundAnswers ===
+ *  []`) is left alone — calling `step` there would *start* the next round, which is a real action,
+ *  not a hydration side effect. */
+function resumeDecisionPoint(state: BattleState): DecisionPoint | null {
+  if (state.roundAnswers.length === 0) return null;
+  const result = engineStep(state);
+  return result.kind === 'awaiting' ? result.at : null;
+}
+
+class AppStateImpl implements AppState {
+  #storage: AndorStorage;
+  #workerClient: WorkerClient;
+  #now: () => number;
+  #drawSeed: () => number;
+  #unsubscribeWorker: () => void;
+
+  // `$state.raw`, not `$state`, throughout: every one of these is always *replaced* wholesale,
+  // never mutated through a nested property (spec §5.3's "no invariants outside the state object"
+  // extends here — `battle`'s own functions already return fresh objects). Svelte's deep-reactive
+  // `$state` wraps objects/arrays in a Proxy, and a `BattleState` behind that Proxy fails
+  // `structuredClone` — both the engine's own `reseed`/`step` and a real `IndexedDB.put` use it.
+  #mode = $state.raw<BattleMode>('odds');
+  // Always assigned by the constructor before anything else can read it — there is no legal
+  // "no battle yet" state (`createAppState` bootstraps one on a first-ever open).
+  #battleState = $state.raw<BattleState>(undefined as unknown as BattleState);
+  #snapshots = $state.raw<BattleState[]>([]);
+  #pendingAnswers = $state.raw<LogEntry[]>([]);
+  #decisionLog = $state.raw<LogEntry[]>([]);
+  #winChanceTrace = $state.raw<TracePoint[]>([]);
+  #aggregate = $state.raw<StoredAggregate | null>(null);
+  #lastRun = $state.raw<RunRecord | null>(null);
+  #settings = $state.raw<Settings>(DEFAULT_SETTINGS);
+  #viewingEntryId = $state.raw<number | null>(null);
+  #viewingEntry = $state.raw<HistoryEntry | null>(null);
+  #run = $state.raw<RunStatus>(EMPTY_RUN);
+  #workerAvailable = $state(true);
+  #lastError = $state.raw<WorkerError | null>(null);
+  #readOnly = $state(false);
+
+  #currentDecisionPoint: DecisionPoint | null = null;
+  #outgoingLiveDraft: Omit<HistoryEntry, 'id'> | null = null;
+  #debounceHandle: ReturnType<typeof setTimeout> | null = null;
+  #autoRunDelayHandle: ReturnType<typeof setTimeout> | null = null;
+  #currentStopping: Stopping | null = null;
+  #currentRunSeed = 0;
+  #runStartedAt = 0;
+
+  constructor(init: {
+    storage: AndorStorage;
+    workerClient: WorkerClient;
+    now: () => number;
+    drawSeed: () => number;
+    initialRecord: LiveRecord;
+    settings: Settings;
+    readOnly: boolean;
+  }) {
+    this.#storage = init.storage;
+    this.#workerClient = init.workerClient;
+    this.#now = init.now;
+    this.#drawSeed = init.drawSeed;
+    this.#settings = init.settings;
+    this.#readOnly = init.readOnly;
+
+    this.#loadRecord(init.initialRecord);
+
+    this.#unsubscribeWorker = this.#workerClient.subscribe((message) => {
+      this.#handleWorkerMessage(message);
+    });
+  }
+
+  get mode(): BattleMode {
+    return this.#mode;
+  }
+  get battleState(): BattleState {
+    return this.#battleState;
+  }
+  get snapshots(): BattleState[] {
+    return this.#snapshots;
+  }
+  get pendingAnswers(): LogEntry[] {
+    return this.#pendingAnswers;
+  }
+  get decisionLog(): LogEntry[] {
+    return this.#decisionLog;
+  }
+  get winChanceTrace(): TracePoint[] {
+    return this.#winChanceTrace;
+  }
+  get aggregate(): StoredAggregate | null {
+    return this.#aggregate;
+  }
+  get lastRun(): RunRecord | null {
+    return this.#lastRun;
+  }
+  get configState(): BattleState {
+    return this.#snapshots[0] ?? this.#battleState;
+  }
+  get issues(): Issue[] {
+    return validate(this.#runSourceState());
+  }
+  get hasBlockingError(): boolean {
+    return computeHasBlockingError(this.issues);
+  }
+  get settings(): Settings {
+    return this.#settings;
+  }
+  get viewingEntry(): HistoryEntry | null {
+    return this.#viewingEntry;
+  }
+  get run(): RunStatus {
+    return this.#run;
+  }
+  get workerAvailable(): boolean {
+    return this.#workerAvailable;
+  }
+  get lastError(): WorkerError | null {
+    return this.#lastError;
+  }
+  get readOnly(): boolean {
+    return this.#readOnly;
+  }
+
+  #runSourceState(): BattleState {
+    return this.#mode === 'odds' ? this.configState : this.#battleState;
+  }
+
+  /** Loads a `LiveRecord` (the constructor's initial one, or a viewed history entry's) into the
+   *  displayed instance fields — the one place that assignment happens, shared by the constructor,
+   *  `openHistoryEntry` and `returnToLive`. */
+  #loadRecord(record: LiveRecord): void {
+    this.#mode = record.mode;
+    this.#battleState = record.state;
+    this.#snapshots = record.snapshots;
+    this.#pendingAnswers = record.pendingAnswers;
+    this.#decisionLog = record.decisionLog;
+    this.#winChanceTrace = record.winChanceTrace;
+    this.#aggregate = record.aggregate;
+    this.#currentDecisionPoint = resumeDecisionPoint(record.state);
+  }
+
+  // -------------------------------------------------------------------------
+  // View versus adopt (spec §14.2)
+  // -------------------------------------------------------------------------
+
+  #snapshotLiveRecord(): LiveRecord {
+    return makeLiveRecordShape(this);
+  }
+
+  #buildHistoryDraft(origin: 'auto' | 'manual', name: string | null): Omit<HistoryEntry, 'id'> {
+    return {
+      ...this.#snapshotLiveRecord(),
+      savedAt: this.#now(),
+      name,
+      origin,
+      run: this.#lastRun,
+    };
+  }
+
+  /** Called at the top of every mutating method. If a history entry is being previewed, the
+   *  outgoing live state is autosaved and the preview is adopted as live *before* the caller's own
+   *  change is applied — adoption is otherwise a non-event (spec §14.2). */
+  #beforeMutate(): void {
+    if (this.#viewingEntryId === null) return;
+    const draft = this.#outgoingLiveDraft;
+    this.#outgoingLiveDraft = null;
+    this.#viewingEntryId = null;
+    this.#viewingEntry = null;
+    if (draft !== null) {
+      this.#storage.history.save(draft).catch(() => {});
+    }
+  }
+
+  async openHistoryEntry(id: number): Promise<void> {
+    const loaded = await this.#storage.history.get(id);
+    if (loaded === undefined) return;
+
+    // Captured only on the *first* open (spec §14.2's "no sequence of clicks can lose a fight"):
+    // previewing entry B while already previewing A must not overwrite the still-outstanding
+    // reference to the real live state L with a draft of A — that would make L unrecoverable the
+    // moment B is adopted. Browsing straight from A to B without adopting or returning just swaps
+    // which entry is on screen; L stays exactly what `#outgoingLiveDraft` already points to.
+    if (this.#viewingEntryId === null) {
+      this.#outgoingLiveDraft = this.#buildHistoryDraft('auto', null);
+    }
+    this.#viewingEntryId = id;
+    this.#viewingEntry = loaded.record;
+    this.#loadRecord(loaded.record);
+
+    this.#supersedeCurrentRun();
+    this.#scheduleDebounce();
+  }
+
+  returnToLive(): void {
+    if (this.#viewingEntryId === null) return;
+    const draft = this.#outgoingLiveDraft;
+    this.#outgoingLiveDraft = null;
+    this.#viewingEntryId = null;
+    this.#viewingEntry = null;
+    if (draft !== null) this.#loadRecord(draft);
+    this.#supersedeCurrentRun();
+    this.#scheduleDebounce();
+  }
+
+  // -------------------------------------------------------------------------
+  // Persistence + invalidation (spec §11.8, §14.6) — the two choke points every mutation shares.
+  // -------------------------------------------------------------------------
+
+  #writeLiveDoc(): void {
+    if (this.#viewingEntryId !== null) return;
+    this.#storage.live.write(this.#snapshotLiveRecord());
+  }
+
+  #markAggregateStale(): void {
+    if (this.#aggregate !== null && this.#aggregate.staleness === 'current') {
+      this.#aggregate = { ...this.#aggregate, staleness: 'stale' };
+    }
+  }
+
+  #supersedeCurrentRun(): void {
+    if (this.#run.kind === 'running' && this.#run.runId !== null) {
+      this.#workerClient.cancel(this.#run.runId, 'superseded' satisfies CancelReason);
+    }
+    this.#run = EMPTY_RUN;
+  }
+
+  /** One invalidation rule, stated once (spec §11.8): every mutating entry point ends here. */
+  #afterMutation(): void {
+    this.#markAggregateStale();
+    this.#writeLiveDoc();
+    this.#supersedeCurrentRun();
+    this.#scheduleDebounce();
+  }
+
+  // Backgrounding deliberately does *not* cancel (spec §11.8): there is no `visibilitychange` /
+  // `pagehide` listener here at all. A throttled tab still finishes a worker's tight loop, and the
+  // 100 ms progress cadence simply coalesces while hidden — storage's own flush-on-hide (spec
+  // §14.6) is unrelated and already wired into `live.write`.
+  #scheduleDebounce(): void {
+    if (this.#debounceHandle !== null) clearTimeout(this.#debounceHandle);
+    if (this.#autoRunDelayHandle !== null) clearTimeout(this.#autoRunDelayHandle);
+    this.#debounceHandle = null;
+    this.#autoRunDelayHandle = null;
+
+    this.#debounceHandle = setTimeout(() => {
+      this.#debounceHandle = null;
+      const delay = this.#settings.autoRunDelayMs;
+      if (delay === null) return; // auto-run off (spec §12.5) — manual Run only
+      if (delay === 0) {
+        this.#triggerAutoRun();
+      } else {
+        this.#autoRunDelayHandle = setTimeout(() => {
+          this.#autoRunDelayHandle = null;
+          this.#triggerAutoRun();
+        }, delay);
+      }
+    }, DEFAULT_DEBOUNCE_MS);
+  }
+
+  #triggerAutoRun(): void {
+    if (this.hasBlockingError) return;
+    this.#startRun(false);
+  }
+
+  #clearTimers(): void {
+    if (this.#debounceHandle !== null) clearTimeout(this.#debounceHandle);
+    if (this.#autoRunDelayHandle !== null) clearTimeout(this.#autoRunDelayHandle);
+    this.#debounceHandle = null;
+    this.#autoRunDelayHandle = null;
+  }
+
+  // -------------------------------------------------------------------------
+  // Editing (spec §14.1)
+  // -------------------------------------------------------------------------
+
+  #applyConfigUpdate(updater: (state: BattleState) => BattleState): void {
+    if (this.#snapshots.length === 0) {
+      this.#battleState = updater(this.#battleState);
+    } else {
+      const next = [...this.#snapshots];
+      next[0] = updater(next[0]!);
+      this.#snapshots = next;
+    }
+  }
+
+  setMode(mode: BattleMode): void {
+    this.#beforeMutate();
+    const enteringOddsFresh = mode === 'odds' && this.#mode !== 'odds';
+    this.#mode = mode;
+    if (enteringOddsFresh) {
+      this.#applyConfigUpdate((state) => reseed(state, this.#drawSeed()));
+    }
+    this.#afterMutation();
+  }
+
+  editConfig(updater: (state: BattleState) => BattleState): void {
+    this.#beforeMutate();
+    this.#applyConfigUpdate(updater);
+    this.#afterMutation();
+  }
+
+  editBattleState(updater: (state: BattleState) => BattleState): void {
+    if (this.#mode === 'odds') {
+      this.editConfig(updater);
+      return;
+    }
+    this.#beforeMutate();
+    this.#battleState = updater(this.#battleState);
+    this.#afterMutation();
+  }
+
+  // -------------------------------------------------------------------------
+  // Stepping (spec §5, §14.7's second autosave trigger)
+  // -------------------------------------------------------------------------
+
+  step(answer?: Answer): StepResult {
+    if (this.#mode === 'odds') {
+      throw new Error('state: step() is not valid in odds mode — odds never steps (spec §5.2)');
+    }
+    this.#beforeMutate();
+
+    const pendingDP = this.#currentDecisionPoint;
+    if (pendingDP === null) {
+      this.#snapshots = [...this.#snapshots, this.#battleState];
+    }
+
+    const result = engineStep(this.#battleState, answer);
+    if (pendingDP !== null && answer !== undefined) {
+      this.#pendingAnswers = [...this.#pendingAnswers, toLogEntry(pendingDP, answer)];
+    }
+
+    this.#battleState = result.state;
+    this.#currentDecisionPoint = result.kind === 'awaiting' ? result.at : null;
+    if (result.kind !== 'awaiting') {
+      this.#decisionLog = result.state.log;
+      this.#pendingAnswers = [];
+      if (result.kind === 'done') this.#autosaveOnBattleEnd();
+    }
+
+    this.#afterMutation();
+    return result;
+  }
+
+  autopilotStep(): StepResult {
+    if (this.#mode !== 'autopilot') {
+      throw new Error('state: autopilotStep() is only valid in autopilot mode');
+    }
+    this.#beforeMutate();
+
+    this.#snapshots = [...this.#snapshots, this.#battleState];
+    let result = engineStep(this.#battleState);
+    while (result.kind === 'awaiting') {
+      const answer = policy(result.at, result.state);
+      result = engineStep(result.state, answer);
+    }
+
+    this.#battleState = result.state;
+    this.#currentDecisionPoint = null;
+    this.#decisionLog = result.state.log;
+    this.#pendingAnswers = [];
+    if (result.kind === 'done') this.#autosaveOnBattleEnd();
+
+    this.#afterMutation();
+    return result;
+  }
+
+  #autosaveOnBattleEnd(): void {
+    const draft = this.#buildHistoryDraft('auto', null);
+    this.#storage.history.save(draft).catch(() => {});
+  }
+
+  // -------------------------------------------------------------------------
+  // Running (spec §11.7, §12)
+  // -------------------------------------------------------------------------
+
+  #startRun(isManual: boolean): void {
+    const sourceState = this.#runSourceState();
+    const stopping = isManual ? manualStopping(this.#settings) : autoRunStopping(this.#settings);
+    this.#currentStopping = stopping;
+    this.#currentRunSeed = sourceState.seed;
+    this.#runStartedAt = this.#now();
+    const runId = this.#workerClient.run(sourceState, { stopping, histogram: true });
+    this.#run = { kind: 'running', runId, isManual, fightsCompleted: 0, reason: null };
+  }
+
+  runManual(): void {
+    if (this.hasBlockingError) return;
+    this.#beforeMutate();
+    this.#clearTimers();
+    this.#supersedeCurrentRun();
+
+    // Run is the only way to draw an independent sample (spec §11.7): `odds`'s inert config gets a
+    // full reseed (also re-deals an unpinned dragon stack); a live `play` / `autopilot` fight only
+    // gets a fresh run-seed baseline for the simulated continuation — its `prngState` (the actual
+    // dice already rolled) must never be touched by a stats button.
+    const seed = this.#drawSeed();
+    if (this.#mode === 'odds') {
+      this.#applyConfigUpdate((state) => reseed(state, seed));
+    } else {
+      this.#battleState = { ...this.#battleState, seed };
+    }
+    this.#markAggregateStale();
+    this.#writeLiveDoc();
+    this.#startRun(true);
+  }
+
+  cancelRun(): void {
+    if (this.#run.kind !== 'running' || this.#run.runId === null) return;
+    this.#workerClient.cancel(this.#run.runId, 'user-stopped' satisfies CancelReason);
+  }
+
+  #finishRun(
+    aggregate: Aggregate,
+    fightsRun: number,
+    reason: DoneReason | 'user-stopped',
+    runSeed: number,
+    elapsedMs: number,
+  ): void {
+    this.#aggregate = toStoredAggregate(aggregate, APP_VERSION, 'current');
+    this.#lastRun = {
+      runSeed,
+      fightsRun,
+      elapsedMs,
+      reason,
+      stopping: this.#currentStopping ?? manualStopping(this.#settings),
+    };
+    this.#run = {
+      kind: 'done',
+      runId: this.#run.runId,
+      isManual: this.#run.isManual,
+      fightsCompleted: fightsRun,
+      reason,
+    };
+    this.#writeLiveDoc();
+  }
+
+  #handleWorkerMessage(message: WorkerToMainMessage): void {
+    switch (message.type) {
+      case 'progress': {
+        if (this.#run.kind !== 'running') return;
+        this.#aggregate = toStoredAggregate(message.aggregate, APP_VERSION, 'current');
+        this.#run = { ...this.#run, fightsCompleted: message.fightsCompleted };
+        // Every step writes the whole live document (spec §14.7's "every step"; here, a streamed
+        // progress tick) — a crash mid-run should lose at most the write queue's one trailing
+        // write, not the whole run's worth of numbers.
+        this.#writeLiveDoc();
+        return;
+      }
+      case 'done': {
+        if (this.#run.kind !== 'running') return;
+        this.#finishRun(
+          message.aggregate,
+          message.fightsRun,
+          message.reason,
+          message.runSeed,
+          message.elapsedMs,
+        );
+        return;
+      }
+      case 'cancelled': {
+        if (this.#run.kind !== 'running') return;
+        if (message.reason === 'user-stopped') {
+          this.#finishRun(
+            message.aggregate,
+            message.fightsRun,
+            'user-stopped',
+            this.#currentRunSeed,
+            this.#now() - this.#runStartedAt,
+          );
+        } else {
+          this.#run = EMPTY_RUN;
+        }
+        return;
+      }
+      case 'error': {
+        this.#lastError = {
+          message: message.message,
+          fightIndex: message.fightIndex,
+          fightSeed: message.fightSeed,
+        };
+        this.#run = EMPTY_RUN;
+        return;
+      }
+      case 'unavailable': {
+        this.#workerAvailable = false;
+        this.#lastError = { message: message.message, fightIndex: -1, fightSeed: -1 };
+        return;
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Settings (spec §14.9)
+  // -------------------------------------------------------------------------
+
+  setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void {
+    this.#settings = { ...this.#settings, [key]: value };
+    this.#storage.settings.set(key as SettingKey, value).catch(() => {});
+    if (key === 'locale' && typeof value === 'string' && isLocale(value)) {
+      setLocale(value);
+    }
+  }
+
+  destroy(): void {
+    this.#unsubscribeWorker();
+    this.#clearTimers();
+  }
+}
+
+export interface AppStateOptions {
+  /** Overridable for tests; defaults to a freshly opened `andor` database. */
+  storage?: AndorStorage;
+  /** Overridable for tests; defaults to a freshly spawned worker client. */
+  workerClient?: WorkerClient;
+  /** Overridable for tests, so a fresh install's first battle is deterministic. */
+  createDefaultState?: (seed: number) => BattleState;
+  now?: () => number;
+  /** Overridable for tests; must return a value in `[0, 1)`, mirroring `Math.random`. */
+  random?: () => number;
+}
+
+/** Wires up spec §10's composition root: opens (or reuses) storage, spawns (or reuses) the
+ *  worker client, loads the live document — bootstrapping a fresh one on a first-ever open — and
+ *  returns the one reactive object every future UI component reads from. */
+export async function createAppState(options: AppStateOptions = {}): Promise<AppState> {
+  const storage = options.storage ?? (await openStorage());
+  const workerClient = options.workerClient ?? createWorkerClient();
+  const now = options.now ?? (() => Date.now());
+  const random = options.random ?? Math.random;
+  const makeDefaultState = options.createDefaultState ?? createDefaultBattleState;
+  const drawSeed = () => Math.floor(random() * 0x1_0000_0000) >>> 0;
+
+  const [loadedLive, rawSettings] = await Promise.all([
+    storage.live.read(),
+    storage.settings.getAll(),
+  ]);
+  const settings = hydrateSettings(rawSettings);
+  if (isLocale(settings.locale)) setLocale(settings.locale);
+
+  const initialRecord: LiveRecord = loadedLive?.record ?? {
+    appVersion: APP_VERSION,
+    mode: 'odds',
+    state: makeDefaultState(drawSeed()),
+    snapshots: [],
+    pendingAnswers: [],
+    decisionLog: [],
+    winChanceTrace: [],
+    aggregate: null,
+  };
+
+  return new AppStateImpl({
+    storage,
+    workerClient,
+    now,
+    drawSeed,
+    initialRecord,
+    settings,
+    readOnly: loadedLive?.readOnly ?? false,
+  });
+}

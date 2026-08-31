@@ -61,6 +61,10 @@ export const DEFAULT_DEBOUNCE_MS = 400;
 export const DEFAULT_TARGET_HALF_WIDTH = 0.02; // auto-run precision, ±2 %
 export const TARGET_PRECISION_LADDER = [0.05, 0.02, 0.01, 0.005] as const;
 export const DEFAULT_TIME_BUDGET_MS = 2_000; // exposed in seconds; 0 = no limit
+// 0 = fire the auto-run as soon as the invalidation debounce settles; the setting itself is
+// `number | null`, where `null` is "off" — auto-run is on by default, with no extra delay.
+export const DEFAULT_AUTO_RUN_DELAY_MS = 0;
+export const DEFAULT_THEME = 'system';
 export const DEFAULT_SHIELD_THRESHOLD = 5;
 export const DEFAULT_BREW_THRESHOLD = 3;
 export const DEFAULT_STRENGTH_THRESHOLD = 1;

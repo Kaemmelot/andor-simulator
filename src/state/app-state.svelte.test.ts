@@ -1,0 +1,538 @@
+// Exercises the composition root itself (spec §10) against fakes for storage and the worker
+// client — both already have their own exhaustive test suites (tickets 07, 09); what matters here
+// is `state`'s own bookkeeping: invalidation, the held run seed, view/adopt, and persistence.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_DEBOUNCE_MS } from '../config';
+import type { Answer, BattleState } from '../engine';
+import { policy } from '../engine/policy';
+import { createDefaultBattleState } from './bootstrap';
+import { createAppState } from './app-state.svelte';
+import { DEFAULT_SETTINGS } from './settings';
+import type { AndorStorage, HistoryEntry, LiveRecord, SettingKey } from '../storage';
+import type { CancelReason, RunOptions, WorkerToMainMessage } from '../protocol';
+import type { WorkerClient } from '../worker/client';
+import type { Aggregate } from '../stats';
+
+function makeFakeStorage() {
+  let live: LiveRecord | undefined;
+  const history: HistoryEntry[] = [];
+  const settings = new Map<SettingKey, unknown>();
+  let nextId = 1;
+
+  const storage: AndorStorage = {
+    live: {
+      async read() {
+        return live === undefined ? undefined : { record: live, warnings: [], readOnly: false };
+      },
+      write(record) {
+        live = record;
+      },
+      async flush() {},
+      onRemoteUpdate: () => () => {},
+      onSaveFailed: () => () => {},
+      destroy() {},
+    },
+    history: {
+      async save(entry) {
+        const id = nextId;
+        nextId += 1;
+        history.push({ ...entry, id });
+        return id;
+      },
+      async list() {
+        return history.map((record) => ({ record, warnings: [], readOnly: false }));
+      },
+      async get(id) {
+        const record = history.find((entry) => entry.id === id);
+        return record === undefined ? undefined : { record, warnings: [], readOnly: false };
+      },
+      async rename(id, name) {
+        const entry = history.find((e) => e.id === id);
+        if (entry) entry.name = name;
+      },
+      async remove(id) {
+        const index = history.findIndex((e) => e.id === id);
+        if (index !== -1) history.splice(index, 1);
+      },
+      async removeAutosaves() {},
+      async clearAll() {
+        history.length = 0;
+      },
+    },
+    settings: {
+      async get(key) {
+        return settings.get(key) as never;
+      },
+      async set(key, value) {
+        settings.set(key, value);
+      },
+      async getAll() {
+        return Object.fromEntries(settings);
+      },
+    },
+    quota: { checkEstimate: async () => null },
+    previousAppVersion: undefined,
+    async close() {},
+  };
+
+  return {
+    storage,
+    history,
+    get liveRecord() {
+      return live;
+    },
+  };
+}
+
+interface FakeWorker {
+  client: WorkerClient;
+  runs: { runId: number; state: BattleState; options: RunOptions }[];
+  cancels: { runId: number; reason: CancelReason }[];
+  emit(message: WorkerToMainMessage): void;
+}
+
+function makeFakeWorker(): FakeWorker {
+  let nextRunId = 1;
+  const runs: FakeWorker['runs'] = [];
+  const cancels: FakeWorker['cancels'] = [];
+  const listeners = new Set<(message: WorkerToMainMessage) => void>();
+
+  const client: WorkerClient = {
+    run(state, options) {
+      const runId = nextRunId;
+      nextRunId += 1;
+      runs.push({ runId, state, options });
+      return runId;
+    },
+    cancel(runId, reason) {
+      cancels.push({ runId, reason });
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+
+  return {
+    client,
+    runs,
+    cancels,
+    emit(message) {
+      for (const listener of listeners) listener(message);
+    },
+  };
+}
+
+function makeAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
+  return {
+    fights: 100,
+    outcomeCounts: { 'creature-defeated': 60, 'heroes-defeated': 30, withdrawal: 10, aborted: 0 },
+    heroes: [{ kind: 'warrior', knockOuts: 5, willpower: { n: 60, mean: 10, m2: 30 } }],
+    itemLossFights: 0,
+    roundHistogram: [10, 20, 70],
+    firstFightIndex: { 'creature-defeated': 0, 'heroes-defeated': 1, withdrawal: 2, aborted: null },
+    ...overrides,
+  };
+}
+
+// Every `appState` this file creates is torn down afterwards — `destroy()` clears the debounce /
+// auto-run-delay timers `afterMutation` schedules, so a slow-running suite never lets one test's
+// leftover timer fire into a later test's fakes.
+const createdAppStates: { destroy(): void }[] = [];
+afterEach(() => {
+  for (const appState of createdAppStates.splice(0)) appState.destroy();
+});
+
+async function setup(overrides: { seed?: number; random?: () => number } = {}) {
+  const { storage } = makeFakeStorage();
+  const worker = makeFakeWorker();
+  const seed = overrides.seed ?? 42;
+  const random = overrides.random ?? (() => 0.5);
+  const appState = await createAppState({
+    storage,
+    workerClient: worker.client,
+    random,
+    createDefaultState: () => createDefaultBattleState(seed),
+  });
+  createdAppStates.push(appState);
+  return { appState, storage, worker };
+}
+
+describe('createAppState', () => {
+  it('bootstraps a fresh, structurally valid battle on a first-ever open', async () => {
+    const { appState } = await setup();
+    expect(appState.mode).toBe('odds');
+    expect(appState.battleState.round).toBe(0);
+    expect(appState.hasBlockingError).toBe(false);
+  });
+
+  it('hydrates from an existing live record instead of bootstrapping', async () => {
+    const { storage } = makeFakeStorage();
+    const existing: LiveRecord = {
+      appVersion: '0.0.1',
+      mode: 'play',
+      state: createDefaultBattleState(7),
+      snapshots: [],
+      pendingAnswers: [],
+      decisionLog: [],
+      winChanceTrace: [],
+      aggregate: null,
+    };
+    storage.live.write(existing);
+    const fakeWorker = makeFakeWorker();
+    const appState = await createAppState({ storage, workerClient: fakeWorker.client });
+    createdAppStates.push(appState);
+    expect(appState.mode).toBe('play');
+    expect(appState.battleState.seed).toBe(7);
+  });
+});
+
+describe('editConfig — the round-0 document (spec §14.1)', () => {
+  it('edits the live state directly while round is still 0 (no snapshots yet)', async () => {
+    const { appState } = await setup();
+    expect(appState.snapshots).toEqual([]);
+    appState.editConfig((state) => ({ ...state, dieTrainWaits: true }));
+    expect(appState.battleState.dieTrainWaits).toBe(true);
+    expect(appState.configState).toBe(appState.battleState);
+  });
+});
+
+describe('invalidation (spec §11.8)', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('cancels a running run as superseded and restarts the debounce on every edit', async () => {
+    const { appState, worker } = await setup();
+    appState.runManual();
+    expect(appState.run.kind).toBe('running');
+    const runningId = appState.run.runId;
+
+    appState.editConfig((state) => ({ ...state, dieTrainWaits: true }));
+
+    expect(appState.run.kind).toBe('idle');
+    expect(worker.cancels).toContainEqual({ runId: runningId, reason: 'superseded' });
+  });
+
+  it('marks a current aggregate stale (not cleared) on edit, and a fresh progress message replaces it wholesale', async () => {
+    const { appState, worker } = await setup();
+    appState.runManual();
+    const runId = appState.run.runId!;
+    worker.emit({
+      type: 'done',
+      runId,
+      aggregate: makeAggregate(),
+      fightsRun: 100,
+      reason: 'cap',
+      runSeed: 1,
+      elapsedMs: 5,
+    });
+    expect(appState.aggregate?.staleness).toBe('current');
+
+    appState.editConfig((state) => ({ ...state, dieTrainWaits: true }));
+    expect(appState.aggregate?.staleness).toBe('stale');
+    expect(appState.aggregate?.fightsRun).toBe(100); // still the old numbers, just marked stale
+
+    // The debounce settles and — auto-run being on by default — a fresh run starts automatically.
+    await vi.advanceTimersByTimeAsync(DEFAULT_DEBOUNCE_MS + 10);
+    expect(appState.run.kind).toBe('running');
+    const newRunId = appState.run.runId!;
+    expect(newRunId).not.toBe(runId);
+
+    worker.emit({
+      type: 'progress',
+      runId: newRunId,
+      aggregate: makeAggregate({ fights: 5 }),
+      fightsCompleted: 5,
+    });
+    expect(appState.aggregate?.staleness).toBe('current');
+    expect(appState.aggregate?.fightsRun).toBe(5);
+  });
+
+  it('does not auto-run when auto-run is off (autoRunDelayMs: null)', async () => {
+    const { appState, worker } = await setup();
+    appState.setSetting('autoRunDelayMs', null);
+    appState.editConfig((state) => ({ ...state, dieTrainWaits: true }));
+    await vi.advanceTimersByTimeAsync(DEFAULT_DEBOUNCE_MS + 5_000);
+    expect(worker.runs).toHaveLength(0);
+  });
+
+  it('does not auto-run while a blocking error is present', async () => {
+    const { appState, worker } = await setup();
+    appState.editConfig((state) => ({
+      ...state,
+      heroes: state.heroes.map((hero) => ({ ...hero, participating: false })),
+    }));
+    expect(appState.hasBlockingError).toBe(true);
+    await vi.advanceTimersByTimeAsync(DEFAULT_DEBOUNCE_MS + 5_000);
+    expect(worker.runs).toHaveLength(0);
+  });
+
+  it('waits the configured auto-run delay after the debounce settles', async () => {
+    const { appState, worker } = await setup();
+    appState.setSetting('autoRunDelayMs', 1_000);
+    appState.editConfig((state) => ({ ...state, dieTrainWaits: true }));
+
+    await vi.advanceTimersByTimeAsync(DEFAULT_DEBOUNCE_MS + 500);
+    expect(worker.runs).toHaveLength(0);
+
+    await vi.advanceTimersByTimeAsync(600);
+    expect(worker.runs).toHaveLength(1);
+  });
+});
+
+describe('the held run seed (spec §11.7)', () => {
+  it('stays stable across debounced re-runs', async () => {
+    const { appState } = await setup();
+    const seedBefore = appState.configState.seed;
+    appState.editConfig((state) => ({ ...state, dieTrainWaits: true }));
+    appState.editConfig((state) => ({ ...state, dieTrainWaits: false }));
+    expect(appState.configState.seed).toBe(seedBefore);
+  });
+
+  it('is redrawn on an explicit Run press', async () => {
+    let calls = 0;
+    const random = () => {
+      calls += 1;
+      return calls === 1 ? 0.1 : 0.9;
+    };
+    const { appState } = await setup({ random });
+    const seedBefore = appState.configState.seed;
+    appState.runManual();
+    expect(appState.configState.seed).not.toBe(seedBefore);
+  });
+
+  it('is redrawn when entering odds fresh from another mode, not when already in odds', async () => {
+    let calls = 0;
+    const random = () => {
+      calls += 1;
+      return calls === 1 ? 0.1 : 0.9;
+    };
+    const { appState } = await setup({ random });
+    appState.setMode('play');
+    const seedAfterEnteringPlay = appState.battleState.seed;
+
+    appState.setMode('odds');
+    const seedAfterEnteringOdds = appState.configState.seed;
+    expect(seedAfterEnteringOdds).not.toBe(seedAfterEnteringPlay);
+
+    appState.setMode('odds'); // already in odds — no-op re-entry, not "fresh"
+    expect(appState.configState.seed).toBe(seedAfterEnteringOdds);
+  });
+
+  it("a manual Run in play/autopilot changes only the seed, never the live fight's prngState", async () => {
+    const { appState } = await setup();
+    appState.setMode('play');
+    const prngBefore = appState.battleState.prngState;
+    appState.runManual();
+    expect(appState.battleState.prngState).toBe(prngBefore);
+  });
+});
+
+describe('manual vs auto-run stopping (spec §12.1)', () => {
+  it('a manual run uses the fixed fight-count setting', async () => {
+    const { appState, worker } = await setup();
+    appState.setSetting('manualFightCount', 12_345);
+    appState.runManual();
+    expect(worker.runs[0]?.options.stopping).toEqual({ kind: 'fixed', fightCap: 12_345 });
+  });
+
+  it('an auto-run uses the adaptive precision setting and never carries a fight count', async () => {
+    vi.useFakeTimers();
+    try {
+      const { appState, worker } = await setup();
+      appState.setSetting('autoRunPrecision', 0.01);
+      appState.editConfig((state) => ({ ...state, dieTrainWaits: true }));
+      await vi.advanceTimersByTimeAsync(DEFAULT_DEBOUNCE_MS + 10);
+      const stopping = worker.runs.at(-1)?.options.stopping;
+      expect(stopping?.kind).toBe('adaptive');
+      expect(stopping && stopping.kind === 'adaptive' && stopping.targetHalfWidth).toBe(0.01);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('stopping a run (spec §11.9)', () => {
+  it('keeps the partial numbers, relabelled with the count actually reached', async () => {
+    const { appState, worker } = await setup();
+    appState.runManual();
+    const runId = appState.run.runId!;
+    appState.cancelRun();
+    expect(worker.cancels).toContainEqual({ runId, reason: 'user-stopped' });
+
+    worker.emit({
+      type: 'cancelled',
+      runId,
+      reason: 'user-stopped',
+      aggregate: makeAggregate({ fights: 2_401 }),
+      fightsRun: 2_401,
+    });
+
+    expect(appState.run.kind).toBe('done');
+    expect(appState.run.reason).toBe('user-stopped');
+    expect(appState.run.fightsCompleted).toBe(2_401);
+    expect(appState.aggregate?.fightsRun).toBe(2_401);
+    expect(appState.lastRun?.reason).toBe('user-stopped');
+  });
+
+  it('a superseded cancellation discards the partial run (the prior aggregate stays as marked-stale)', async () => {
+    const { appState, worker } = await setup();
+    appState.runManual();
+    const runId = appState.run.runId!;
+    appState.editConfig((state) => ({ ...state, dieTrainWaits: true })); // invalidates -> superseded
+    worker.emit({ type: 'cancelled', runId, reason: 'superseded' });
+    expect(appState.run.kind).toBe('idle');
+  });
+});
+
+describe('view versus adopt (spec §14.2)', () => {
+  it('opening a history entry leaves the live document untouched', async () => {
+    const { appState, storage } = await setup();
+    appState.editConfig((state) => ({ ...state, dieTrainWaits: true }));
+    const liveBefore = await storage.live.read();
+
+    const savedId = await storage.history.save({
+      appVersion: '1.0.0',
+      mode: 'odds',
+      state: createDefaultBattleState(99),
+      snapshots: [],
+      pendingAnswers: [],
+      decisionLog: [],
+      winChanceTrace: [],
+      aggregate: null,
+      savedAt: 1,
+      name: 'saved fight',
+      origin: 'manual',
+      run: null,
+    });
+
+    await appState.openHistoryEntry(savedId);
+    expect(appState.viewingEntry?.name).toBe('saved fight');
+    expect(appState.battleState.seed).toBe(99);
+
+    const liveAfter = await storage.live.read();
+    expect(liveAfter?.record.state.seed).toBe(liveBefore?.record.state.seed);
+  });
+
+  it('the first mutating act adopts the entry, autosaving the outgoing live state first', async () => {
+    const { appState, storage } = await setup();
+    appState.editConfig((state) => ({ ...state, dieTrainWaits: true }));
+    const outgoingSeed = appState.battleState.seed;
+
+    const savedId = await storage.history.save({
+      appVersion: '1.0.0',
+      mode: 'odds',
+      state: createDefaultBattleState(99),
+      snapshots: [],
+      pendingAnswers: [],
+      decisionLog: [],
+      winChanceTrace: [],
+      aggregate: null,
+      savedAt: 1,
+      name: 'saved fight',
+      origin: 'manual',
+      run: null,
+    });
+    await appState.openHistoryEntry(savedId);
+
+    appState.editConfig((state) => ({ ...state, dieTrainWaits: false }));
+
+    expect(appState.viewingEntry).toBeNull();
+    const autosave = (await storage.history.list()).find(
+      (entry) => entry.record.origin === 'auto' && entry.record.state.seed === outgoingSeed,
+    );
+    expect(autosave).toBeDefined();
+
+    const liveAfter = await storage.live.read();
+    expect(liveAfter?.record.state.seed).toBe(99);
+  });
+
+  it('returnToLive discards a preview without adopting or autosaving', async () => {
+    const { appState, storage } = await setup();
+    const originalSeed = appState.battleState.seed;
+
+    const savedId = await storage.history.save({
+      appVersion: '1.0.0',
+      mode: 'odds',
+      state: createDefaultBattleState(99),
+      snapshots: [],
+      pendingAnswers: [],
+      decisionLog: [],
+      winChanceTrace: [],
+      aggregate: null,
+      savedAt: 1,
+      name: null,
+      origin: 'auto',
+      run: null,
+    });
+    await appState.openHistoryEntry(savedId);
+    appState.returnToLive();
+
+    expect(appState.viewingEntry).toBeNull();
+    expect(appState.battleState.seed).toBe(originalSeed);
+    expect(await storage.history.list()).toHaveLength(1); // only the one we saved ourselves
+  });
+});
+
+describe('validation issues live in derived state (spec §6)', () => {
+  it('updates as the config is edited, without a separate recompute step', async () => {
+    const { appState } = await setup();
+    expect(appState.hasBlockingError).toBe(false);
+    appState.editConfig((state) => ({
+      ...state,
+      heroes: state.heroes.map((hero) => ({ ...hero, participating: false })),
+    }));
+    expect(appState.issues.some((issue) => issue.code === 'no-participating-hero')).toBe(true);
+    expect(appState.hasBlockingError).toBe(true);
+  });
+});
+
+describe('stepping (spec §5.4, §14.7)', () => {
+  it('step() in odds throws — odds never steps', async () => {
+    const { appState } = await setup();
+    expect(() => appState.step()).toThrow();
+  });
+
+  it('a round boundary in play pushes a step-back snapshot and persists the whole document', async () => {
+    const { appState, storage } = await setup();
+    appState.setMode('play');
+    const beforeState = appState.battleState;
+
+    let result = appState.step();
+    while (result.kind === 'awaiting') {
+      const answer: Answer = policy(result.at, result.state);
+      result = appState.step(answer);
+    }
+
+    expect(appState.snapshots).toContain(beforeState);
+    const persisted = await storage.live.read();
+    expect(persisted?.record.state.round).toBe(appState.battleState.round);
+  });
+
+  it('autopilotStep plays a full round with the auto-policy and is only valid in autopilot mode', async () => {
+    const { appState } = await setup();
+    appState.setMode('play');
+    expect(() => appState.autopilotStep()).toThrow();
+
+    appState.setMode('autopilot');
+    const before = appState.battleState;
+    const result = appState.autopilotStep();
+    expect(result.kind === 'ready' || result.kind === 'done').toBe(true);
+    expect(appState.snapshots).toContain(before);
+  });
+});
+
+describe('settings (spec §14.9)', () => {
+  it('persists a setting through storage and updates it immediately', async () => {
+    const { appState, storage } = await setup();
+    appState.setSetting('manualFightCount', 5_000);
+    expect(appState.settings.manualFightCount).toBe(5_000);
+    expect(await storage.settings.get<number>('manualFightCount')).toBe(5_000);
+  });
+
+  it('starts from the documented defaults', async () => {
+    const { appState } = await setup();
+    expect(appState.settings).toEqual(DEFAULT_SETTINGS);
+  });
+});

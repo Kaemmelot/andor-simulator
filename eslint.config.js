@@ -204,29 +204,46 @@ export default tseslint.config(
     rules: {
       'no-restricted-imports': [
         'error',
-        patterns(
-          [
-            '**/protocol',
-            '**/protocol.js',
-            '**/worker/**',
-            '**/storage/**',
-            '**/engine/battle',
-            '**/engine/battle.js',
-            '**/engine/policy',
-            '**/engine/policy.js',
-            '**/engine/domain',
-            '**/engine/domain.js',
-            '**/engine/validate',
-            '**/engine/validate.js',
-            '**/engine/rng',
-            '**/engine/rng.js',
-            '**/engine/dice',
-            '**/engine/dice.js',
-            '**/engine/expectations',
-            '**/engine/expectations.js',
+        {
+          patterns: [
+            ...patterns(
+              [
+                '**/protocol',
+                '**/protocol.js',
+                '**/worker/**',
+                '**/storage/**',
+                '**/engine/battle',
+                '**/engine/battle.js',
+                '**/engine/policy',
+                '**/engine/policy.js',
+                '**/engine/domain',
+                '**/engine/domain.js',
+                '**/engine/validate',
+                '**/engine/validate.js',
+                '**/engine/rng',
+                '**/engine/rng.js',
+                '**/engine/dice',
+                '**/engine/dice.js',
+                '**/engine/expectations',
+                '**/engine/expectations.js',
+              ],
+              'ui may reach the engine only through engine/index.ts (spec §2.3).',
+            ).patterns,
+            ...patterns(
+              [
+                '**/state/app-state.svelte',
+                '**/state/app-state.svelte.js',
+                '**/state/bootstrap',
+                '**/state/bootstrap.js',
+                '**/state/run',
+                '**/state/run.js',
+                '**/state/settings',
+                '**/state/settings.js',
+              ],
+              'ui may reach state only through state/index.ts (spec §10).',
+            ).patterns,
           ],
-          'ui may reach the engine only through engine/index.ts (spec §2.3).',
-        ),
+        },
       ],
     },
   },
@@ -234,6 +251,16 @@ export default tseslint.config(
     files: ['**/*.svelte'],
     languageOptions: {
       parserOptions: { parser: tseslint.parser, svelteConfig },
+    },
+  },
+  // `*.svelte.ts` runes modules (ticket 10's `state`): eslint-plugin-svelte's base config already
+  // routes these through `svelte-eslint-parser` so `$state`/`$derived` parse, but without this it
+  // sub-parses the script as plain JS — TS-only syntax (`import { type X }`, `#private` field
+  // types, …) then fails with a bare "Unexpected token".
+  {
+    files: ['**/*.svelte.ts'],
+    languageOptions: {
+      parserOptions: { parser: tseslint.parser },
     },
   },
   {
