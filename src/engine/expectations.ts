@@ -5,7 +5,11 @@
 
 import { HERO_BOARDS, type Die } from './domain';
 
-const DIE_FACES: Record<Die, readonly number[]> = {
+/**
+ * Exported for `dice` (spec §5.10): the actual face set each die type can land on, shared so the
+ * two modules never drift on what a "black die roll" or "d6 roll" means.
+ */
+export const DIE_FACES: Record<Die, readonly number[]> = {
   d6: [1, 2, 3, 4, 5, 6],
   // Not a 1–6 die: 6 and 10 each come up twice as often as 8 or 12 (GAME_RULES.md §10).
   black: [6, 6, 8, 10, 10, 12],
@@ -26,8 +30,9 @@ function* enumerateOutcomes(faces: readonly number[], diceCount: number): Genera
 /**
  * A hero's or creature's resolved die value: `max(highest single, best identical sum)` when
  * identical dice may be added (the helm, or a creature's innate ability) — GAME_RULES.md §7, §9.
+ * Exported for `dice` (spec §5.10), which resolves the same way for an actually-rolled hand.
  */
-function resolveValue(faces: readonly number[], identicalSumEnabled: boolean): number {
+export function resolveValue(faces: readonly number[], identicalSumEnabled: boolean): number {
   const highestSingle = Math.max(...faces);
   if (!identicalSumEnabled) return highestSingle;
 

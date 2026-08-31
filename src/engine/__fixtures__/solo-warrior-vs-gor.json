@@ -1,0 +1,84 @@
+{
+  "description": "A lone starting warrior against the weakest willpower creature — the shortest realistic fight.",
+  "state": {
+    "schemaVersion": "1.0.0",
+    "seed": 1,
+    "prngState": 1,
+    "round": 0,
+    "outcome": null,
+    "dieTrainWaits": false,
+    "heroes": [
+      {
+        "kind": "warrior",
+        "participating": true,
+        "currentWillpower": 7,
+        "strength": 1,
+        "wpModifier": 0,
+        "strModifier": 0,
+        "hours": 7,
+        "overtime": 3,
+        "retreatThreshold": 0,
+        "items": {
+          "helm": false,
+          "runeStones": false,
+          "brewPortions": 0,
+          "shieldUses": 0,
+          "herbs": []
+        },
+        "locks": {
+          "brew": false,
+          "shield": false
+        }
+      }
+    ],
+    "allies": {
+      "thorald": false,
+      "dwarves": false
+    },
+    "creature": {
+      "presetKind": "gor",
+      "name": null,
+      "note": "",
+      "strength": 2,
+      "health": {
+        "unit": "willpower",
+        "current": 4
+      },
+      "dice": {
+        "die": "d6",
+        "counts": [2, 3, 3]
+      },
+      "wpModifier": 0,
+      "strModifier": 0,
+      "dragonCards": [],
+      "dragonCardsPinned": false,
+      "cardWillpowerGain": 0
+    },
+    "setup": {
+      "difficulty": "normal",
+      "playerCountOverride": null
+    },
+    "policy": {
+      "itemsPolicy": "auto",
+      "shieldThreshold": 5,
+      "brewThreshold": 3,
+      "strengthThreshold": 1
+    },
+    "log": [],
+    "roundAnswers": []
+  },
+  "seed": 1,
+  "expectedLog": [
+    {
+      "round": 1,
+      "id": "DP-RETREAT",
+      "answerer": "human",
+      "answer": "stay",
+      "options": ["stay", "leave"],
+      "rationale": {
+        "kind": "human"
+      }
+    }
+  ],
+  "expectedOutcome": "heroes-defeated"
+}

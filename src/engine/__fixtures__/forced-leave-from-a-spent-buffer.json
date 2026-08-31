@@ -1,0 +1,84 @@
+{
+  "description": "A hero whose effective willpower is driven to 0 by a temporary modifier: a leave, not a knock-out (spec §5.6).",
+  "state": {
+    "schemaVersion": "1.0.0",
+    "seed": 4,
+    "prngState": 4,
+    "round": 0,
+    "outcome": null,
+    "dieTrainWaits": false,
+    "heroes": [
+      {
+        "kind": "warrior",
+        "participating": true,
+        "currentWillpower": 4,
+        "strength": 1,
+        "wpModifier": -4,
+        "strModifier": 0,
+        "hours": 7,
+        "overtime": 3,
+        "retreatThreshold": 0,
+        "items": {
+          "helm": false,
+          "runeStones": false,
+          "brewPortions": 0,
+          "shieldUses": 0,
+          "herbs": []
+        },
+        "locks": {
+          "brew": false,
+          "shield": false
+        }
+      }
+    ],
+    "allies": {
+      "thorald": false,
+      "dwarves": false
+    },
+    "creature": {
+      "presetKind": "skral",
+      "name": null,
+      "note": "",
+      "strength": 6,
+      "health": {
+        "unit": "willpower",
+        "current": 6
+      },
+      "dice": {
+        "die": "d6",
+        "counts": [2, 3, 3]
+      },
+      "wpModifier": 0,
+      "strModifier": 0,
+      "dragonCards": [],
+      "dragonCardsPinned": false,
+      "cardWillpowerGain": 0
+    },
+    "setup": {
+      "difficulty": "normal",
+      "playerCountOverride": null
+    },
+    "policy": {
+      "itemsPolicy": "auto",
+      "shieldThreshold": 5,
+      "brewThreshold": 3,
+      "strengthThreshold": 1
+    },
+    "log": [],
+    "roundAnswers": []
+  },
+  "seed": 4,
+  "expectedLog": [
+    {
+      "round": 1,
+      "id": "DP-RETREAT",
+      "answerer": "human",
+      "answer": "leave",
+      "options": ["leave"],
+      "rationale": {
+        "kind": "human"
+      }
+    }
+  ],
+  "expectedOutcome": "withdrawal"
+}

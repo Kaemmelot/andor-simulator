@@ -1,0 +1,303 @@
+{
+  "description": "All four hero kinds, well equipped, against the strongest non-dragon creature — exercises the rune stones, the archer stop, the wizard flip, the brew and the herb in one fight. The party wins outright, so DP-SHIELD never fires here (spec §5.4 R5b: it is offered only on a round the heroes lose) — see the shield fixture below for that branch.",
+  "state": {
+    "schemaVersion": "1.0.0",
+    "seed": 2,
+    "prngState": 2,
+    "round": 0,
+    "outcome": null,
+    "dieTrainWaits": false,
+    "heroes": [
+      {
+        "kind": "warrior",
+        "participating": true,
+        "currentWillpower": 7,
+        "strength": 1,
+        "wpModifier": 0,
+        "strModifier": 0,
+        "hours": 7,
+        "overtime": 3,
+        "retreatThreshold": 0,
+        "items": {
+          "helm": true,
+          "runeStones": false,
+          "brewPortions": 0,
+          "shieldUses": 1,
+          "herbs": [
+            {
+              "bonus": 4,
+              "locked": false
+            }
+          ]
+        },
+        "locks": {
+          "brew": false,
+          "shield": false
+        }
+      },
+      {
+        "kind": "archer",
+        "participating": true,
+        "currentWillpower": 7,
+        "strength": 1,
+        "wpModifier": 0,
+        "strModifier": 0,
+        "hours": 7,
+        "overtime": 3,
+        "retreatThreshold": 0,
+        "items": {
+          "helm": false,
+          "runeStones": false,
+          "brewPortions": 0,
+          "shieldUses": 0,
+          "herbs": []
+        },
+        "locks": {
+          "brew": false,
+          "shield": false
+        }
+      },
+      {
+        "kind": "dwarf",
+        "participating": true,
+        "currentWillpower": 7,
+        "strength": 1,
+        "wpModifier": 0,
+        "strModifier": 0,
+        "hours": 7,
+        "overtime": 3,
+        "retreatThreshold": 0,
+        "items": {
+          "helm": true,
+          "runeStones": true,
+          "brewPortions": 1,
+          "shieldUses": 0,
+          "herbs": [
+            {
+              "bonus": 3,
+              "locked": false
+            }
+          ]
+        },
+        "locks": {
+          "brew": false,
+          "shield": false
+        }
+      },
+      {
+        "kind": "wizard",
+        "participating": true,
+        "currentWillpower": 7,
+        "strength": 1,
+        "wpModifier": 0,
+        "strModifier": 0,
+        "hours": 7,
+        "overtime": 3,
+        "retreatThreshold": 0,
+        "items": {
+          "helm": false,
+          "runeStones": false,
+          "brewPortions": 0,
+          "shieldUses": 1,
+          "herbs": []
+        },
+        "locks": {
+          "brew": false,
+          "shield": false
+        }
+      }
+    ],
+    "allies": {
+      "thorald": false,
+      "dwarves": false
+    },
+    "creature": {
+      "presetKind": "troll",
+      "name": null,
+      "note": "",
+      "strength": 14,
+      "health": {
+        "unit": "willpower",
+        "current": 12
+      },
+      "dice": {
+        "die": "d6",
+        "counts": [2, 3, 3]
+      },
+      "wpModifier": 0,
+      "strModifier": 0,
+      "dragonCards": [],
+      "dragonCardsPinned": false,
+      "cardWillpowerGain": 0
+    },
+    "setup": {
+      "difficulty": "normal",
+      "playerCountOverride": null
+    },
+    "policy": {
+      "itemsPolicy": "auto",
+      "shieldThreshold": 5,
+      "brewThreshold": 3,
+      "strengthThreshold": 1
+    },
+    "log": [],
+    "roundAnswers": []
+  },
+  "seed": 2,
+  "expectedLog": [
+    {
+      "round": 1,
+      "id": "DP-RETREAT",
+      "answerer": "human",
+      "answer": "stay",
+      "options": ["stay", "leave"],
+      "rationale": {
+        "kind": "human"
+      }
+    },
+    {
+      "round": 1,
+      "id": "DP-RETREAT",
+      "answerer": "human",
+      "answer": "stay",
+      "options": ["stay", "leave"],
+      "rationale": {
+        "kind": "human"
+      }
+    },
+    {
+      "round": 1,
+      "id": "DP-RETREAT",
+      "answerer": "human",
+      "answer": "stay",
+      "options": ["stay", "leave"],
+      "rationale": {
+        "kind": "human"
+      }
+    },
+    {
+      "round": 1,
+      "id": "DP-RETREAT",
+      "answerer": "human",
+      "answer": "stay",
+      "options": ["stay", "leave"],
+      "rationale": {
+        "kind": "human"
+      }
+    },
+    {
+      "round": 1,
+      "id": "DP-WIZARD-FLIP",
+      "answerer": "human",
+      "answer": {
+        "decision": "flip",
+        "dieIndex": 0
+      },
+      "options": [
+        {
+          "decision": "decline"
+        },
+        {
+          "decision": "flip",
+          "dieIndex": 0
+        }
+      ],
+      "rationale": {
+        "kind": "human"
+      }
+    },
+    {
+      "round": 1,
+      "id": "DP-HERB",
+      "answerer": "human",
+      "answer": {
+        "decision": "use",
+        "tokenIndex": 0
+      },
+      "options": [
+        {
+          "decision": "none"
+        },
+        {
+          "decision": "use",
+          "tokenIndex": 0
+        }
+      ],
+      "rationale": {
+        "kind": "human"
+      }
+    },
+    {
+      "round": 1,
+      "id": "DP-ARCHER-STOP",
+      "answerer": "human",
+      "answer": "continue",
+      "options": ["stop", "continue"],
+      "rationale": {
+        "kind": "human"
+      }
+    },
+    {
+      "round": 1,
+      "id": "DP-ARCHER-STOP",
+      "answerer": "human",
+      "answer": "continue",
+      "options": ["stop", "continue"],
+      "rationale": {
+        "kind": "human"
+      }
+    },
+    {
+      "round": 1,
+      "id": "DP-ARCHER-STOP",
+      "answerer": "human",
+      "answer": "continue",
+      "options": ["stop", "continue"],
+      "rationale": {
+        "kind": "human"
+      }
+    },
+    {
+      "round": 1,
+      "id": "DP-RUNESTONE",
+      "answerer": "human",
+      "answer": "black-die",
+      "options": ["own-dice", "black-die"],
+      "rationale": {
+        "kind": "human"
+      }
+    },
+    {
+      "round": 1,
+      "id": "DP-BREW",
+      "answerer": "human",
+      "answer": "drink",
+      "options": ["drink", "decline"],
+      "rationale": {
+        "kind": "human"
+      }
+    },
+    {
+      "round": 1,
+      "id": "DP-HERB",
+      "answerer": "human",
+      "answer": {
+        "decision": "use",
+        "tokenIndex": 0
+      },
+      "options": [
+        {
+          "decision": "none"
+        },
+        {
+          "decision": "use",
+          "tokenIndex": 0
+        }
+      ],
+      "rationale": {
+        "kind": "human"
+      }
+    }
+  ],
+  "expectedOutcome": "creature-defeated"
+}

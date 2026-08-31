@@ -1,0 +1,489 @@
+import { describe, expect, it } from 'vitest';
+import { SCHEMA_VERSION, SAFETY_ROUND_LIMIT } from '../config';
+import {
+  type Answer,
+  type BattleState,
+  type CreatureState,
+  type DecisionPoint,
+  type HeroState,
+  loadBattleState,
+  reseed,
+  step,
+} from './battle';
+import { type HeroKind } from './domain';
+import { createPrngState } from './rng';
+
+// ---------------------------------------------------------------------------
+// Fixture builders — a config is a battle state with no holes (spec §4.3).
+// ---------------------------------------------------------------------------
+
+function makeHero(kind: HeroKind, overrides: Partial<HeroState> = {}): HeroState {
+  return {
+    kind,
+    participating: true,
+    currentWillpower: 10,
+    strength: 5,
+    wpModifier: 0,
+    strModifier: 0,
+    hours: 7,
+    overtime: 3,
+    retreatThreshold: 0,
+    items: { helm: false, runeStones: false, brewPortions: 0, shieldUses: 0, herbs: [] },
+    locks: { brew: false, shield: false },
+    ...overrides,
+  };
+}
+
+function makeCreature(overrides: Partial<CreatureState> = {}): CreatureState {
+  return {
+    presetKind: 'gor',
+    name: null,
+    note: '',
+    strength: 2,
+    health: { unit: 'willpower', current: 4 },
+    dice: { die: 'd6', counts: [2, 3, 3] },
+    wpModifier: 0,
+    strModifier: 0,
+    dragonCards: [],
+    dragonCardsPinned: false,
+    cardWillpowerGain: 4,
+    ...overrides,
+  };
+}
+
+function makeState(overrides: Partial<BattleState> = {}): BattleState {
+  const seed = overrides.seed ?? 12345;
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    seed,
+    prngState: createPrngState(seed),
+    round: 0,
+    outcome: null,
+    dieTrainWaits: false,
+    heroes: [makeHero('warrior')],
+    allies: { thorald: false, dwarves: false },
+    creature: makeCreature(),
+    setup: { difficulty: 'normal', playerCountOverride: null },
+    policy: { itemsPolicy: 'auto', shieldThreshold: 5, brewThreshold: 3, strengthThreshold: 1 },
+    log: [],
+    roundAnswers: [],
+    ...overrides,
+  };
+}
+
+/** Picks the first legal option unless a per-decision-point override says otherwise. */
+function defaultPick(dp: DecisionPoint): Answer['value'] {
+  const [first] = dp.legalOptions;
+  if (first === undefined) throw new Error('a decision point with no legal options');
+  return first;
+}
+
+function answerFor(dp: DecisionPoint, pick: (dp: DecisionPoint) => Answer['value']): Answer {
+  return { id: dp.id, value: pick(dp), answerer: 'human', rationale: { kind: 'human' } } as Answer;
+}
+
+/** Drives `step` to a terminal outcome, answering every suspension via `pick`. */
+function runToOutcome(
+  initial: BattleState,
+  pick: (dp: DecisionPoint) => Answer['value'] = defaultPick,
+): BattleState {
+  let result = step(initial);
+  for (let guard = 0; guard < 2000; guard += 1) {
+    if (result.kind === 'done') return result.state;
+    if (result.kind === 'ready') {
+      result = step(result.state);
+      continue;
+    }
+    result = step(result.state, answerFor(result.at, pick));
+  }
+  throw new Error('runToOutcome: exceeded the test guard without reaching an outcome');
+}
+
+// ---------------------------------------------------------------------------
+// A configuration is a battle state with no holes (spec §4.3)
+// ---------------------------------------------------------------------------
+
+describe('a round-0 configuration', () => {
+  it('has no `start` — `step` on round 0 runs round 1', () => {
+    const state = makeState();
+    const result = step(state);
+    expect(result.state.round).toBe(0);
+    if (result.kind !== 'awaiting') throw new Error('expected an awaiting suspension');
+    expect(result.at.round).toBe(1);
+  });
+
+  it('rejects a `lives` (dragon) creature — out of scope until ticket 21', () => {
+    const state = makeState({ creature: makeCreature({ health: { unit: 'lives' } }) });
+    expect(() => step(state)).toThrow(/dragon/);
+  });
+
+  it('rejects being stepped again once it has an outcome', () => {
+    const finished = runToOutcome(
+      makeState({ heroes: [makeHero('warrior', { hours: 0, overtime: 0 })] }),
+    );
+    expect(finished.outcome).not.toBeNull();
+    expect(() => step(finished)).toThrow(/already ended/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Determinism and reseed (spec §16.3)
+// ---------------------------------------------------------------------------
+
+describe('determinism', () => {
+  it('plays identically, round for round, from the same seed', () => {
+    const a = runToOutcome(makeState({ seed: 777 }));
+    const b = runToOutcome(makeState({ seed: 777 }));
+    expect(a.log).toEqual(b.log);
+    expect(a.outcome).toBe(b.outcome);
+    expect(a.heroes).toEqual(b.heroes);
+    expect(a.creature).toEqual(b.creature);
+  });
+
+  it('plays differently from a different seed (statistically, over many fights)', () => {
+    const outcomes = new Set<string>();
+    for (let seed = 1; seed <= 30; seed += 1) {
+      const finished = runToOutcome(makeState({ seed }));
+      outcomes.add(JSON.stringify(finished.log));
+    }
+    expect(outcomes.size).toBeGreaterThan(1);
+  });
+});
+
+describe('reseed', () => {
+  it('returns a deep, independent copy with a new seed and prng state', () => {
+    const original = makeState({ seed: 1 });
+    const copy = reseed(original, 2);
+
+    expect(copy.seed).toBe(2);
+    expect(copy.prngState).not.toBe(original.prngState);
+    expect(copy).not.toBe(original);
+    expect(copy.heroes).not.toBe(original.heroes);
+    expect(copy.creature).not.toBe(original.creature);
+
+    // Fight n never inherits fight n − 1's item uses: mutating the copy must not reach the original.
+    copy.heroes[0]!.items.brewPortions = 2;
+    expect(original.heroes[0]!.items.brewPortions).toBe(0);
+  });
+
+  it('leaves the original seed’s battle untouched', () => {
+    const original = makeState({ seed: 5 });
+    const before = structuredCloneCompat(original);
+    reseed(original, 6);
+    expect(original).toEqual(before);
+  });
+});
+
+function structuredCloneCompat<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+// ---------------------------------------------------------------------------
+// No invariants outside the state object (spec §5.3)
+// ---------------------------------------------------------------------------
+
+describe('playing on from an edited state', () => {
+  it('accepts a mid-battle hand-edit and keeps going', () => {
+    // Deep buffers on both sides: round 1 can neither kill the creature nor knock the hero out,
+    // so this is guaranteed to land on 'ready' rather than 'done'.
+    const configured = makeState({
+      heroes: [makeHero('warrior', { currentWillpower: 1000 })],
+      creature: makeCreature({ health: { unit: 'willpower', current: 1000 } }),
+    });
+    const roundOne = runToReady(configured);
+
+    // A table edit: the willpower track is bumped up between rounds.
+    const edited: BattleState = {
+      ...roundOne,
+      heroes: roundOne.heroes.map((h) => ({ ...h, currentWillpower: h.currentWillpower + 100 })),
+    };
+
+    const result = step(edited);
+    expect(result.state.round).toBe(1); // unchanged until round 2 completes
+    if (result.kind !== 'awaiting') throw new Error('expected an awaiting suspension');
+    if (result.at.id !== 'DP-RETREAT') throw new Error('expected DP-RETREAT first');
+    expect(result.at.effectiveWillpower).toBe(edited.heroes[0]!.currentWillpower);
+  });
+});
+
+function runToReady(
+  initial: BattleState,
+  pick: (dp: DecisionPoint) => Answer['value'] = defaultPick,
+): BattleState {
+  let result = step(initial);
+  for (let guard = 0; guard < 2000; guard += 1) {
+    if (result.kind === 'ready' || result.kind === 'done') return result.state;
+    result = step(result.state, answerFor(result.at, pick));
+  }
+  throw new Error('runToReady: exceeded the test guard');
+}
+
+// ---------------------------------------------------------------------------
+// Within-round replay (spec §5.2)
+// ---------------------------------------------------------------------------
+
+describe('within-round replay', () => {
+  it('rejects an answer to the wrong decision point', () => {
+    const state = makeState();
+    const first = step(state);
+    if (first.kind !== 'awaiting') throw new Error('expected an awaiting suspension');
+    const wrongAnswer: Answer = {
+      id: 'DP-SHIELD',
+      value: 'no-shield',
+      answerer: 'human',
+      rationale: { kind: 'human' },
+    };
+    expect(() => step(first.state, wrongAnswer)).toThrow(/expected an answer to/);
+  });
+
+  it('rejects an answer that is not among the legal options', () => {
+    const state = makeState();
+    const first = step(state);
+    if (first.kind !== 'awaiting') throw new Error('expected an awaiting suspension');
+    if (first.at.id !== 'DP-RETREAT') throw new Error('expected DP-RETREAT first');
+    const illegal: Answer = {
+      id: 'DP-RETREAT',
+      value: 'sit-down' as never,
+      answerer: 'human',
+      rationale: { kind: 'human' },
+    };
+    expect(() => step(first.state, illegal)).toThrow(/not a legal answer/);
+  });
+
+  it('keeps the round-start heroes/creature fixed while roundAnswers grows, never mutating them', () => {
+    // The archer rolls one die at a time and yields DP-ARCHER-STOP before every die but the last;
+    // always answering 'continue' forces every one of those decisions to fire, guaranteeing
+    // several suspensions inside round 1 (DP-RETREAT, then three DP-ARCHER-STOPs) before it ends.
+    const state = makeState({ heroes: [makeHero('archer')] });
+    const pick: (dp: DecisionPoint) => Answer['value'] = (dp) =>
+      dp.id === 'DP-ARCHER-STOP' ? 'continue' : defaultPick(dp);
+
+    let result = step(state);
+    if (result.kind !== 'awaiting') throw new Error('expected round 1 to suspend at least once');
+    const roundStartHeroes = result.state.heroes;
+    const roundStartCreature = result.state.creature;
+    let suspensions = 0;
+
+    while (result.kind === 'awaiting') {
+      expect(result.state.heroes).toBe(roundStartHeroes);
+      expect(result.state.creature).toBe(roundStartCreature);
+      expect(result.state.roundAnswers).toHaveLength(suspensions);
+      suspensions += 1;
+      result = step(result.state, answerFor(result.at, pick));
+    }
+    expect(suspensions).toBe(4); // DP-RETREAT + three DP-ARCHER-STOPs (a 4-dice row, band 1)
+  });
+
+  it('recomputes identically when replayed twice from the same mid-round state', () => {
+    // Calling `step` again on the very same 'awaiting' state — the "recompute from round-start
+    // plus ordered answers" path — must be side-effect-free and answer-order-independent of
+    // anything but the state object itself.
+    const state = makeState({ heroes: [makeHero('archer')] });
+    const first = step(state);
+    if (first.kind !== 'awaiting') throw new Error('expected an awaiting suspension');
+
+    const replayA = step(first.state);
+    const replayB = step(first.state);
+    expect(replayA).toEqual(replayB);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Temporary modifiers (spec §5.6, §5.7)
+// ---------------------------------------------------------------------------
+
+describe('temporary modifiers', () => {
+  it('effective willpower ≤ 0 at round start is a leave, not a knock-out', () => {
+    const hero = makeHero('warrior', { currentWillpower: 5, wpModifier: -5 });
+    const state = makeState({ heroes: [hero] });
+    const result = step(state);
+    if (result.kind !== 'awaiting') throw new Error('expected an awaiting suspension');
+    if (result.at.id !== 'DP-RETREAT') throw new Error('expected DP-RETREAT first');
+    expect(result.at.effectiveWillpower).toBe(0);
+    expect(result.at.legalOptions).toEqual(['leave']);
+
+    const afterLeave = step(
+      result.state,
+      answerFor(result.at, () => 'leave'),
+    );
+    if (afterLeave.kind !== 'done') throw new Error('the only hero left; expected withdrawal');
+    expect(afterLeave.state.outcome).toBe('withdrawal');
+    // Not a knock-out: untouched willpower, no strength loss.
+    expect(afterLeave.state.heroes[0]!.currentWillpower).toBe(5);
+    expect(afterLeave.state.heroes[0]!.strength).toBe(hero.strength);
+  });
+
+  it('pays the overtime cost from the buffer first, never driving currentWillpower negative', () => {
+    // Overtime legality reads *effective* willpower (spec §5.7): a hero with a big temporary
+    // buffer and almost no current willpower is legally allowed to pay. The 2-point cost must
+    // come out of the buffer first, the same way a round loss does, or currentWillpower goes
+    // negative.
+    const hero = makeHero('warrior', {
+      currentWillpower: 1,
+      wpModifier: 10,
+      hours: 0,
+      overtime: 1,
+      strength: 1000, // guarantees this hero's group wins the round outright: R6 never touches it
+    });
+    const finished = runToReady(makeState({ heroes: [hero] }), (dp) =>
+      dp.id === 'DP-OVERTIME' ? 'pay' : defaultPick(dp),
+    );
+    expect(finished.heroes[0]!.currentWillpower).toBe(1); // fully covered by the buffer
+    expect(finished.heroes[0]!.overtime).toBe(0);
+  });
+
+  it('clears every temporary modifier at the close of the round', () => {
+    const hero = makeHero('warrior', { wpModifier: 3, strModifier: 2 });
+    const creature = makeCreature({ wpModifier: 1, strModifier: 1 });
+    const finished = runToReady(makeState({ heroes: [hero], creature }));
+    expect(finished.heroes[0]!.wpModifier).toBe(0);
+    expect(finished.heroes[0]!.strModifier).toBe(0);
+    expect(finished.creature.wpModifier).toBe(0);
+    expect(finished.creature.strModifier).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The shield is reactive and resolves before knock-out (spec §5.4 R5b)
+// ---------------------------------------------------------------------------
+
+describe('the shield', () => {
+  it('protects its raiser from an otherwise knock-out loss', () => {
+    const hero = makeHero('warrior', {
+      currentWillpower: 3,
+      strength: 1,
+      items: { helm: false, runeStones: false, brewPortions: 0, shieldUses: 1, herbs: [] },
+    });
+    // A creature the hero group cannot possibly out-value: forces a loss every round.
+    const creature = makeCreature({ strength: 200, health: { unit: 'willpower', current: 1000 } });
+    const state = makeState({ heroes: [hero], creature });
+
+    const finished = runToReady(state, (dp) => {
+      if (dp.id === 'DP-SHIELD') return 'shield';
+      return defaultPick(dp);
+    });
+
+    expect(finished.heroes[0]!.currentWillpower).toBe(3); // shielded: no loss at all
+    expect(finished.heroes[0]!.items.shieldUses).toBe(0); // but the use is spent
+    expect(finished.heroes[0]!.participating).toBe(true); // never knocked out
+  });
+
+  it('a hero who declines the shield takes the loss and can be knocked out', () => {
+    const hero = makeHero('warrior', {
+      currentWillpower: 3,
+      strength: 1,
+      items: { helm: false, runeStones: false, brewPortions: 0, shieldUses: 1, herbs: [] },
+    });
+    const creature = makeCreature({ strength: 200, health: { unit: 'willpower', current: 1000 } });
+    const state = makeState({ heroes: [hero], creature });
+
+    const finished = runToOutcome(state, (dp) => {
+      if (dp.id === 'DP-SHIELD') return 'no-shield';
+      return defaultPick(dp);
+    });
+
+    expect(finished.outcome).toBe('heroes-defeated');
+    expect(finished.heroes[0]!.items.shieldUses).toBe(1); // never spent
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The outcome taxonomy (spec §5.5)
+// ---------------------------------------------------------------------------
+
+describe('outcomes', () => {
+  it('is withdrawal when the last hero leaves pre-round', () => {
+    const state = makeState({ heroes: [makeHero('warrior')] });
+    const finished = runToOutcome(state, (dp) =>
+      dp.id === 'DP-RETREAT' ? 'leave' : defaultPick(dp),
+    );
+    expect(finished.outcome).toBe('withdrawal');
+    // Leaving is pre-round only and pays no hour.
+    expect(finished.heroes[0]!.hours).toBe(state.heroes[0]!.hours);
+  });
+
+  it('aborts at the safety round limit rather than running forever', () => {
+    // Both sides start with far more of a buffer than 20 rounds of small dice swings can drain.
+    const hero = makeHero('warrior', {
+      currentWillpower: 1000,
+      strength: 1000,
+      hours: SAFETY_ROUND_LIMIT + 5,
+    });
+    const creature = makeCreature({
+      strength: 1000,
+      health: { unit: 'willpower', current: 1000 },
+    });
+    const finished = runToOutcome(makeState({ heroes: [hero], creature }));
+    expect(finished.outcome).toBe('aborted');
+    expect(finished.round).toBe(SAFETY_ROUND_LIMIT);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The lenient reader (spec §5.9)
+// ---------------------------------------------------------------------------
+
+describe('loadBattleState', () => {
+  it('silently defaults a field a minor bump only added', () => {
+    const raw = JSON.parse(JSON.stringify(makeState())) as Record<string, unknown>;
+    delete raw.dieTrainWaits;
+    const { state, warnings } = loadBattleState(raw);
+    expect(state.dieTrainWaits).toBe(false);
+    expect(warnings).toEqual([]);
+  });
+
+  it('silently ignores an unrecognised field when the major version still matches (a minor addition)', () => {
+    const raw = JSON.parse(JSON.stringify(makeState())) as Record<string, unknown>;
+    raw.newlyAddedField = 'from a minor bump of this same major';
+    const { state, warnings } = loadBattleState(raw);
+    expect(state).not.toHaveProperty('newlyAddedField');
+    expect(warnings).toEqual([]);
+  });
+
+  it('drops an unrecognised top-level field and names it in a warning, on a major mismatch', () => {
+    const raw = JSON.parse(JSON.stringify(makeState())) as Record<string, unknown>;
+    raw.schemaVersion = '0.5.0'; // an older major than SCHEMA_VERSION
+    raw.legacyField = 'from an old build';
+    const { state, warnings } = loadBattleState(raw);
+    expect(state).not.toHaveProperty('legacyField');
+    expect(warnings.some((w) => w.includes('legacyField'))).toBe(true);
+  });
+
+  it('never fails to load, even from garbage input', () => {
+    expect(() => loadBattleState(null)).not.toThrow();
+    expect(() => loadBattleState(undefined)).not.toThrow();
+    expect(() => loadBattleState('not an object')).not.toThrow();
+    expect(() => loadBattleState({})).not.toThrow();
+  });
+
+  it('coerces a missing or null dragonCards to [] with a warning', () => {
+    const rawMissing = JSON.parse(JSON.stringify(makeState())) as {
+      creature: Record<string, unknown>;
+    };
+    delete rawMissing.creature.dragonCards;
+    const missing = loadBattleState(rawMissing);
+    expect(missing.state.creature.dragonCards).toEqual([]);
+    expect(missing.warnings.some((w) => w.includes('dragon-card'))).toBe(true);
+
+    const rawNull = JSON.parse(JSON.stringify(makeState())) as {
+      creature: Record<string, unknown>;
+    };
+    rawNull.creature.dragonCards = null;
+    const nullCase = loadBattleState(rawNull);
+    expect(nullCase.state.creature.dragonCards).toEqual([]);
+    expect(nullCase.warnings.some((w) => w.includes('dragon-card'))).toBe(true);
+  });
+
+  it('loads a higher major schemaVersion read-only', () => {
+    const raw = JSON.parse(JSON.stringify(makeState())) as Record<string, unknown>;
+    raw.schemaVersion = '99.0.0';
+    const { readOnly } = loadBattleState(raw);
+    expect(readOnly).toBe(true);
+  });
+
+  it('loads the current or a lower major version resumable', () => {
+    const raw = JSON.parse(JSON.stringify(makeState())) as Record<string, unknown>;
+    const { readOnly } = loadBattleState(raw);
+    expect(readOnly).toBe(false);
+  });
+});

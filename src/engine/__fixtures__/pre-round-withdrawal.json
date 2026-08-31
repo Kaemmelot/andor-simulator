@@ -1,0 +1,84 @@
+{
+  "description": "A single hero chooses to leave at DP-RETREAT before paying an hour — withdrawal, no knock-out.",
+  "state": {
+    "schemaVersion": "1.0.0",
+    "seed": 3,
+    "prngState": 3,
+    "round": 0,
+    "outcome": null,
+    "dieTrainWaits": false,
+    "heroes": [
+      {
+        "kind": "warrior",
+        "participating": true,
+        "currentWillpower": 7,
+        "strength": 1,
+        "wpModifier": 0,
+        "strModifier": 0,
+        "hours": 7,
+        "overtime": 3,
+        "retreatThreshold": 0,
+        "items": {
+          "helm": false,
+          "runeStones": false,
+          "brewPortions": 0,
+          "shieldUses": 0,
+          "herbs": []
+        },
+        "locks": {
+          "brew": false,
+          "shield": false
+        }
+      }
+    ],
+    "allies": {
+      "thorald": false,
+      "dwarves": false
+    },
+    "creature": {
+      "presetKind": "wardrak",
+      "name": null,
+      "note": "",
+      "strength": 10,
+      "health": {
+        "unit": "willpower",
+        "current": 7
+      },
+      "dice": {
+        "die": "black",
+        "counts": [1, 2, null]
+      },
+      "wpModifier": 0,
+      "strModifier": 0,
+      "dragonCards": [],
+      "dragonCardsPinned": false,
+      "cardWillpowerGain": 0
+    },
+    "setup": {
+      "difficulty": "normal",
+      "playerCountOverride": null
+    },
+    "policy": {
+      "itemsPolicy": "auto",
+      "shieldThreshold": 5,
+      "brewThreshold": 3,
+      "strengthThreshold": 1
+    },
+    "log": [],
+    "roundAnswers": []
+  },
+  "seed": 3,
+  "expectedLog": [
+    {
+      "round": 1,
+      "id": "DP-RETREAT",
+      "answerer": "human",
+      "answer": "leave",
+      "options": ["stay", "leave"],
+      "rationale": {
+        "kind": "human"
+      }
+    }
+  ],
+  "expectedOutcome": "withdrawal"
+}
