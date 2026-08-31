@@ -8,9 +8,9 @@ export { CANCEL_CHECK_FIGHTS, STREAM_INTERVAL_MS } from './config';
 
 /**
  * A property of *this run*, not of the battle (spec §11.2) — the state already carries seed, PRNG
- * state and policy knobs. `fixed` is a manual run's fight count; `adaptive` (ticket 08) is an
- * auto-run's precision target. A tagged union, not optional fields: a manual run has no time
- * budget and no floor, an adaptive run has no user-chosen cap.
+ * state and policy knobs. `fixed` is a manual run's fight count; `adaptive` is an auto-run's
+ * precision target. A tagged union, not optional fields: a manual run has no time budget and no
+ * floor, an adaptive run has no user-chosen cap.
  */
 export type Stopping =
   | { kind: 'fixed'; fightCap: number }
@@ -31,8 +31,7 @@ export interface RunOptions {
 export type CancelReason = 'user-stopped' | 'superseded';
 
 /** Four of §12.4's five labels — `user-stopped` is a `CancelReason`, not a `DoneReason` (a
- *  cancelled run reports through the `cancelled` message, not `done`). Only `cap` is reachable
- *  until ticket 08 wires the `adaptive` arm of `Stopping` into the worker's loop. */
+ *  cancelled run reports through the `cancelled` message, not `done`). */
 export type DoneReason = 'cap' | 'precision' | 'budget' | 'ceiling';
 
 export type MainToWorkerMessage =

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MIN_SAMPLES_FOR_MEAN } from '../config';
+import { AUTO_RUN_FLOOR_FIGHTS, DEFAULT_TARGET_HALF_WIDTH, MIN_SAMPLES_FOR_MEAN } from '../config';
 import {
   EMPTY_WELFORD,
   meanEstimate,
@@ -61,6 +61,37 @@ describe('wilsonEstimate', () => {
     const small = wilsonEstimate(50, 100);
     const large = wilsonEstimate(5000, 10000);
     expect(large.halfWidth).toBeLessThan(small.halfWidth);
+  });
+});
+
+describe('the adaptive-stopping arithmetic (spec §12.3)', () => {
+  const Z = 1.96;
+
+  // n = z²·p(1−p) / target², rounded to nearest — spec §12.3's exact table, unfloored.
+  function requiredFights(p: number, target: number): number {
+    return Math.round((Z * Z * p * (1 - p)) / (target * target));
+  }
+
+  it.each([
+    [0.5, 2401],
+    [0.7, 2017],
+    [0.9, 864],
+    [0.99, 95],
+  ])('needs %d fights at p = %s and the default ±2 %% target', (p, expected) => {
+    expect(requiredFights(p, DEFAULT_TARGET_HALF_WIDTH)).toBe(expected);
+  });
+
+  it('floors below AUTO_RUN_FLOOR_FIGHTS at p = 0.9 and above', () => {
+    expect(requiredFights(0.9, DEFAULT_TARGET_HALF_WIDTH)).toBeLessThan(AUTO_RUN_FLOOR_FIGHTS);
+    expect(requiredFights(0.99, DEFAULT_TARGET_HALF_WIDTH)).toBeLessThan(AUTO_RUN_FLOOR_FIGHTS);
+  });
+
+  it("the Wilson half-width at p = 0.5's required n has already crossed the target", () => {
+    const n = requiredFights(0.5, DEFAULT_TARGET_HALF_WIDTH);
+    const successes = Math.round(0.5 * n);
+    // The closed form is a normal approximation, not the Wilson formula itself, so it only needs
+    // to land close to (not exactly at) the target it was derived to hit.
+    expect(wilsonEstimate(successes, n).halfWidth).toBeCloseTo(DEFAULT_TARGET_HALF_WIDTH, 3);
   });
 });
 

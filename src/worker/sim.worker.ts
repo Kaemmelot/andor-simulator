@@ -18,11 +18,18 @@ import {
 import { policy } from '../engine/policy';
 import type {
   CancelReason,
+  DoneReason,
   MainToWorkerMessage,
   RunOptions,
   WorkerToMainMessage,
 } from '../protocol';
-import { type Aggregate, type FightResult, addFight, createAggregate } from '../stats';
+import {
+  type Aggregate,
+  type FightResult,
+  addFight,
+  createAggregate,
+  wilsonEstimate,
+} from '../stats';
 
 let activeRunId: number | null = null;
 let cancelRequested: { runId: number; reason: CancelReason } | null = null;
@@ -121,20 +128,31 @@ async function runFights(runId: number, template: BattleState, options: RunOptio
     return;
   }
 
-  if (options.stopping.kind !== 'fixed') {
-    bail(runId, template, 'sim.worker: adaptive stopping is not implemented until ticket 08');
-    return;
-  }
-
+  const stopping = options.stopping;
   const runSeed = template.seed;
-  const fightCap = options.stopping.fightCap;
+  // The loop's own bound: a manual run stops at its chosen cap, an auto-run at the unexposed
+  // ceiling (spec §12.2) — `precision`/`budget` return out of the loop early, so reaching this
+  // bound on an adaptive run always means `ceiling`.
+  const loopBound = stopping.kind === 'fixed' ? stopping.fightCap : stopping.maxFights;
   const startTime = performance.now();
   let lastStreamTime = startTime;
   let aggregate: Aggregate = createAggregate(template.heroes.map((hero) => hero.kind));
   let i = 0;
 
-  while (i < fightCap) {
-    const batchEnd = Math.min(i + CANCEL_CHECK_FIGHTS, fightCap);
+  function done(reason: DoneReason, now: number): void {
+    post({
+      type: 'done',
+      runId,
+      aggregate,
+      fightsRun: i,
+      reason,
+      runSeed,
+      elapsedMs: now - startTime,
+    });
+  }
+
+  while (i < loopBound) {
+    const batchEnd = Math.min(i + CANCEL_CHECK_FIGHTS, loopBound);
     for (; i < batchEnd; i += 1) {
       const seed = deriveFightSeed(runSeed, i);
       let fight: FightResult;
@@ -166,21 +184,34 @@ async function runFights(runId: number, template: BattleState, options: RunOptio
     }
 
     const now = performance.now();
+
+    if (stopping.kind === 'adaptive') {
+      // §12.2's first two conditions, checked in the table's order; `ceiling` is the loop bound
+      // above and `user-stopped` was just ruled out. The governing statistic is win chance
+      // alone (spec §12.2) — never the per-hero willpower interval, and never checked before the
+      // fight floor, so an auto-run never delivers fewer fights than the manual ladder's smallest
+      // rung (spec §12.2).
+      if (
+        i >= stopping.floorFights &&
+        wilsonEstimate(aggregate.outcomeCounts['creature-defeated'], i).halfWidth <=
+          stopping.targetHalfWidth
+      ) {
+        done('precision', now);
+        return;
+      }
+      if (stopping.timeBudgetMs !== null && now - startTime >= stopping.timeBudgetMs) {
+        done('budget', now);
+        return;
+      }
+    }
+
     if (now - lastStreamTime >= STREAM_INTERVAL_MS) {
       post({ type: 'progress', runId, aggregate, fightsCompleted: i });
       lastStreamTime = now;
     }
   }
 
-  post({
-    type: 'done',
-    runId,
-    aggregate,
-    fightsRun: i,
-    reason: 'cap',
-    runSeed,
-    elapsedMs: performance.now() - startTime,
-  });
+  done(stopping.kind === 'fixed' ? 'cap' : 'ceiling', performance.now());
 }
 
 // Guarded, not unconditional: `simulateOneFight` above is imported headlessly under plain Node

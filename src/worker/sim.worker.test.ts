@@ -220,6 +220,111 @@ describe('the worker message boundary', () => {
     expect(error.message).toMatch(/schemaVersion/);
   });
 
+  // ---------------------------------------------------------------------------
+  // Adaptive stopping (ticket 08, spec §12)
+  // ---------------------------------------------------------------------------
+
+  it('stops with `precision` once the floor is met and the target is already loose', async () => {
+    const template = makeTemplate();
+    send({
+      type: 'run',
+      runId: 1,
+      state: template,
+      options: {
+        stopping: {
+          kind: 'adaptive',
+          // Loose enough that any observed win chance clears it at n = CANCEL_CHECK_FIGHTS —
+          // the Wilson half-width at n = 64 never exceeds ~0.13 for any p.
+          targetHalfWidth: 0.5,
+          floorFights: CANCEL_CHECK_FIGHTS,
+          maxFights: 100_000,
+          timeBudgetMs: null,
+        },
+        histogram: false,
+      },
+    });
+
+    const done = await waitFor((m) => m.type === 'done' && m.runId === 1);
+    if (done.type !== 'done') throw new Error('unreachable');
+    expect(done.reason).toBe('precision');
+    expect(done.fightsRun).toBe(CANCEL_CHECK_FIGHTS);
+  });
+
+  it('never fires `precision` before the floor, even against a target already met', async () => {
+    const template = makeTemplate();
+    const floorFights = CANCEL_CHECK_FIGHTS * 3 + 1; // not a checkpoint multiple
+    send({
+      type: 'run',
+      runId: 1,
+      state: template,
+      options: {
+        stopping: {
+          kind: 'adaptive',
+          targetHalfWidth: 0.5,
+          floorFights,
+          maxFights: 100_000,
+          timeBudgetMs: null,
+        },
+        histogram: false,
+      },
+    });
+
+    const done = await waitFor((m) => m.type === 'done' && m.runId === 1);
+    if (done.type !== 'done') throw new Error('unreachable');
+    expect(done.reason).toBe('precision');
+    // The first checkpoint at or beyond the floor: the next multiple of CANCEL_CHECK_FIGHTS.
+    expect(done.fightsRun).toBe(CANCEL_CHECK_FIGHTS * 4);
+    expect(done.fightsRun).toBeGreaterThanOrEqual(floorFights);
+  });
+
+  it('stops with `ceiling` and reports the unreached target when the target is unreachable', async () => {
+    const template = makeTemplate();
+    send({
+      type: 'run',
+      runId: 1,
+      state: template,
+      options: {
+        stopping: {
+          kind: 'adaptive',
+          targetHalfWidth: 0.0000001,
+          floorFights: 0,
+          maxFights: CANCEL_CHECK_FIGHTS * 2,
+          timeBudgetMs: null,
+        },
+        histogram: false,
+      },
+    });
+
+    const done = await waitFor((m) => m.type === 'done' && m.runId === 1);
+    if (done.type !== 'done') throw new Error('unreachable');
+    expect(done.reason).toBe('ceiling');
+    expect(done.fightsRun).toBe(CANCEL_CHECK_FIGHTS * 2);
+  });
+
+  it('stops with `budget` once the time budget elapses, before the floor is even reachable', async () => {
+    const template = makeTemplate();
+    send({
+      type: 'run',
+      runId: 1,
+      state: template,
+      options: {
+        stopping: {
+          kind: 'adaptive',
+          targetHalfWidth: 0.5,
+          floorFights: 100_000, // unreachable within maxFights, so precision cannot pre-empt this
+          maxFights: 100_000,
+          timeBudgetMs: 0.0001,
+        },
+        histogram: false,
+      },
+    });
+
+    const done = await waitFor((m) => m.type === 'done' && m.runId === 1);
+    if (done.type !== 'done') throw new Error('unreachable');
+    expect(done.reason).toBe('budget');
+    expect(done.fightsRun).toBe(CANCEL_CHECK_FIGHTS);
+  });
+
   it('reports the fight index and derived seed when a fight throws', async () => {
     // A 'lives' creature is unsupported until the dragon (ticket 21) and `step` throws for it.
     const template = makeTemplate({ creature: makeCreature({ health: { unit: 'lives' } }) });
