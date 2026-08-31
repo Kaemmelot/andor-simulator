@@ -1,0 +1,238 @@
+// Drives the worker's actual message boundary (spec §11.2–§11.5) — every test dispatches through
+// `self.onmessage` and reads back through a spied `self.postMessage`, never by calling internal
+// functions directly, except `simulateOneFight` which is exported precisely so it can be reused
+// headlessly (see scripts/run-odds.ts).
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { CANCEL_CHECK_FIGHTS, SCHEMA_VERSION } from '../config';
+import type { BattleState, CreatureState, HeroState } from '../engine';
+import type { MainToWorkerMessage, WorkerToMainMessage } from '../protocol';
+import { simulateOneFight } from './sim.worker';
+
+function makeHero(overrides: Partial<HeroState> = {}): HeroState {
+  return {
+    kind: 'warrior',
+    participating: true,
+    currentWillpower: 7,
+    strength: 1,
+    wpModifier: 0,
+    strModifier: 0,
+    hours: 7,
+    overtime: 3,
+    retreatThreshold: 0,
+    items: { helm: false, runeStones: false, brewPortions: 0, shieldUses: 0, herbs: [] },
+    locks: { brew: false, shield: false },
+    ...overrides,
+  };
+}
+
+function makeCreature(overrides: Partial<CreatureState> = {}): CreatureState {
+  return {
+    presetKind: 'gor',
+    name: null,
+    note: '',
+    strength: 2,
+    health: { unit: 'willpower', current: 4 },
+    dice: { die: 'd6', counts: [2, 3, 3] },
+    wpModifier: 0,
+    strModifier: 0,
+    dragonCards: [],
+    dragonCardsPinned: false,
+    cardWillpowerGain: 0,
+    ...overrides,
+  };
+}
+
+function makeTemplate(overrides: Partial<BattleState> = {}): BattleState {
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    seed: 1,
+    prngState: 0,
+    round: 0,
+    outcome: null,
+    dieTrainWaits: false,
+    heroes: [makeHero()],
+    allies: { thorald: false, dwarves: false },
+    creature: makeCreature(),
+    setup: { difficulty: 'normal', playerCountOverride: null },
+    policy: { itemsPolicy: 'auto', shieldThreshold: 5, brewThreshold: 3, strengthThreshold: 1 },
+    log: [],
+    roundAnswers: [],
+    ...overrides,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// simulateOneFight — pure, no postMessage (spec §11.5)
+// ---------------------------------------------------------------------------
+
+describe('simulateOneFight', () => {
+  it('never mutates the template it is handed', () => {
+    const template = makeTemplate();
+    const before = structuredClone(template);
+    simulateOneFight(template, 0, 123);
+    expect(template).toEqual(before);
+  });
+
+  it('produces a plausible fight result across many derived seeds', () => {
+    const template = makeTemplate();
+    for (let i = 0; i < 200; i += 1) {
+      const result = simulateOneFight(template, i, i * 7919 + 11);
+      expect(['creature-defeated', 'heroes-defeated', 'withdrawal', 'aborted']).toContain(
+        result.outcome,
+      );
+      expect(result.rounds).toBeGreaterThanOrEqual(1);
+      expect(result.rounds).toBeLessThanOrEqual(20);
+      expect(result.heroes).toHaveLength(1);
+      expect(result.index).toBe(i);
+    }
+  });
+
+  it('is deterministic for a given template and seed', () => {
+    const template = makeTemplate();
+    const a = simulateOneFight(template, 0, 42);
+    const b = simulateOneFight(template, 0, 42);
+    expect(a).toEqual(b);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The message boundary — self.onmessage / self.postMessage (spec §11.2)
+// ---------------------------------------------------------------------------
+
+function send(message: MainToWorkerMessage): void {
+  const handler = self.onmessage;
+  if (!handler) throw new Error('sim.worker never registered self.onmessage');
+  handler.call(self, { data: message } as unknown as MessageEvent<MainToWorkerMessage>);
+}
+
+describe('the worker message boundary', () => {
+  let posted: WorkerToMainMessage[];
+
+  beforeEach(async () => {
+    // A fresh module per test: `activeRunId`/`cancelRequested` are module-scoped, and re-importing
+    // after `vi.resetModules()` re-registers `self.onmessage` against a clean slate.
+    vi.resetModules();
+    posted = [];
+    vi.spyOn(self, 'postMessage').mockImplementation((message: unknown) => {
+      posted.push(message as WorkerToMainMessage);
+    });
+    await import('./sim.worker');
+  });
+
+  function waitFor(
+    predicate: (message: WorkerToMainMessage) => boolean,
+  ): Promise<WorkerToMainMessage> {
+    return vi.waitFor(() => {
+      const found = posted.find(predicate);
+      if (!found) throw new Error('message not posted yet');
+      return found;
+    });
+  }
+
+  it('streams progress and a final done for a fixed run, carrying the complete aggregate each time', async () => {
+    const template = makeTemplate();
+    send({
+      type: 'run',
+      runId: 1,
+      state: template,
+      options: { stopping: { kind: 'fixed', fightCap: 500 }, histogram: false },
+    });
+
+    const done = await waitFor((m) => m.type === 'done' && m.runId === 1);
+    if (done.type !== 'done') throw new Error('unreachable');
+    expect(done.fightsRun).toBe(500);
+    expect(done.reason).toBe('cap');
+    expect(done.runSeed).toBe(template.seed);
+    expect(done.aggregate.fights).toBe(500);
+
+    for (const message of posted) {
+      if (message.type !== 'progress') continue;
+      expect(message.runId).toBe(1);
+      expect(message.aggregate.fights).toBe(message.fightsCompleted);
+    }
+  });
+
+  it('drops a stale runId and never reports for it', async () => {
+    const template = makeTemplate();
+    send({
+      type: 'run',
+      runId: 1,
+      state: template,
+      options: { stopping: { kind: 'fixed', fightCap: CANCEL_CHECK_FIGHTS * 3 }, histogram: false },
+    });
+    // Supersedes run 1 before it can finish its first batch's yield.
+    send({
+      type: 'run',
+      runId: 2,
+      state: template,
+      options: { stopping: { kind: 'fixed', fightCap: 10 }, histogram: false },
+    });
+
+    await waitFor((m) => m.type === 'done' && m.runId === 2);
+    expect(posted.filter((m) => 'runId' in m && m.runId === 1)).toHaveLength(0);
+  });
+
+  it('user-stopped cancellation keeps the partial aggregate, relabelled with the count reached', async () => {
+    const template = makeTemplate();
+    send({
+      type: 'run',
+      runId: 1,
+      state: template,
+      options: { stopping: { kind: 'fixed', fightCap: 100_000 }, histogram: false },
+    });
+    send({ type: 'cancel', runId: 1, reason: 'user-stopped' });
+
+    const cancelled = await waitFor((m) => m.type === 'cancelled' && m.runId === 1);
+    if (cancelled.type !== 'cancelled' || cancelled.reason !== 'user-stopped') {
+      throw new Error('expected a user-stopped cancellation');
+    }
+    expect(cancelled.fightsRun).toBeGreaterThan(0);
+    expect(cancelled.aggregate.fights).toBe(cancelled.fightsRun);
+  });
+
+  it('superseded cancellation discards the snapshot', async () => {
+    const template = makeTemplate();
+    send({
+      type: 'run',
+      runId: 1,
+      state: template,
+      options: { stopping: { kind: 'fixed', fightCap: 100_000 }, histogram: false },
+    });
+    send({ type: 'cancel', runId: 1, reason: 'superseded' });
+
+    const cancelled = await waitFor((m) => m.type === 'cancelled' && m.runId === 1);
+    expect(cancelled).toEqual({ type: 'cancelled', runId: 1, reason: 'superseded' });
+  });
+
+  it('reports a stale schemaVersion as an error naming the derived fight-0 seed', async () => {
+    const template = makeTemplate({ schemaVersion: '0.0.1' });
+    send({
+      type: 'run',
+      runId: 1,
+      state: template,
+      options: { stopping: { kind: 'fixed', fightCap: 10 }, histogram: false },
+    });
+
+    const error = await waitFor((m) => m.type === 'error' && m.runId === 1);
+    if (error.type !== 'error') throw new Error('unreachable');
+    expect(error.fightIndex).toBe(0);
+    expect(error.message).toMatch(/schemaVersion/);
+  });
+
+  it('reports the fight index and derived seed when a fight throws', async () => {
+    // A 'lives' creature is unsupported until the dragon (ticket 21) and `step` throws for it.
+    const template = makeTemplate({ creature: makeCreature({ health: { unit: 'lives' } }) });
+    send({
+      type: 'run',
+      runId: 1,
+      state: template,
+      options: { stopping: { kind: 'fixed', fightCap: 10 }, histogram: false },
+    });
+
+    const error = await waitFor((m) => m.type === 'error' && m.runId === 1);
+    if (error.type !== 'error') throw new Error('unreachable');
+    expect(error.fightIndex).toBe(0);
+    expect(error.fightSeed).toBe(Math.trunc(error.fightSeed));
+  });
+});

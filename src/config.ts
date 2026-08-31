@@ -23,6 +23,10 @@ export const STORAGE_WARN_FRACTION = 0.8;
 // Worker protocol
 export const STREAM_INTERVAL_MS = 100;
 export const CANCEL_CHECK_FIGHTS = 64;
+// A bug backstop, never the normal path (spec §11.4): cancellation is cooperative and a batch is
+// microseconds to low milliseconds, so this only ever fires against a worker that has stopped
+// yielding entirely.
+export const CANCEL_ACK_TIMEOUT_MS = 5_000;
 
 // Domain
 export const SAFETY_ROUND_LIMIT = 20;
