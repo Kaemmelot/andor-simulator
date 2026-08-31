@@ -216,3 +216,26 @@
 @utility nums {
   font-variant-numeric: tabular-nums;
 }
+
+/* The two selector rows (spec §13.1) and the rail's mode switch share this one skin: a native
+   `<button aria-pressed>` reset to the parchment vocabulary, the pressed/active state in
+   wax-on-parchment rather than white-on-wax — the render harness's contrast pass caught the same
+   failure on ticket 11's proof-of-legibility page (App.svelte's own button rule), so it is
+   asserted once here instead of copied per component. */
+@utility selector-tab {
+  appearance: none;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius);
+  background: var(--color-panel-2);
+  color: var(--color-ink);
+  padding: 0.4rem 0.75rem;
+  cursor: pointer;
+  font-size: var(--text-sm);
+  text-align: center;
+}
+
+@utility selector-tab-pressed {
+  background: var(--color-wax);
+  border-color: var(--color-wax);
+  color: var(--color-parchment);
+}

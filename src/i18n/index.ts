@@ -3,7 +3,20 @@
  * functions, the runtime locale switch, and the mode-name lookup — comes through here rather than
  * from the generated `./paraglide/*` output directly.
  */
-import { mode_autopilot, mode_odds, mode_play } from './paraglide/messages.js';
+import {
+  hero_archer,
+  hero_dwarf,
+  hero_warrior,
+  hero_wizard,
+  mode_autopilot,
+  mode_odds,
+  mode_play,
+  run_stop_budget,
+  run_stop_cap,
+  run_stop_ceiling,
+  run_stop_precision,
+  run_stop_user_stopped,
+} from './paraglide/messages.js';
 import {
   baseLocale,
   getLocale,
@@ -38,4 +51,36 @@ const modeMessage: Record<Mode, () => string> = {
 /** *Chancen* / *Autopilot* / *Spielen* — the only place `odds`/`autopilot`/`play` may be read. */
 export function modeLabel(mode: Mode): string {
   return modeMessage[mode]();
+}
+
+// Not `HeroKind` — `engine` already owns that name, and `i18n` imports nothing (spec §2.3), so
+// this is a structurally-identical alias rather than a second definition callers could conflate.
+type HeroKindLike = 'warrior' | 'archer' | 'dwarf' | 'wizard';
+
+const heroMessage: Record<HeroKindLike, () => string> = {
+  warrior: hero_warrior,
+  archer: hero_archer,
+  dwarf: hero_dwarf,
+  wizard: hero_wizard,
+};
+
+/** The only place a hero kind may be read as a display name. */
+export function heroLabel(kind: HeroKindLike): string {
+  return heroMessage[kind]();
+}
+
+/** §12.4's five stop-reason labels, plus the fight count that is "the explanation, not the
+ *  evidence" for every one of them. */
+export type StopReason = 'cap' | 'precision' | 'budget' | 'ceiling' | 'user-stopped';
+
+const stopReasonMessage: Record<StopReason, (params: { fights: number }) => string> = {
+  cap: run_stop_cap,
+  precision: run_stop_precision,
+  budget: run_stop_budget,
+  ceiling: run_stop_ceiling,
+  'user-stopped': run_stop_user_stopped,
+};
+
+export function stopReasonLabel(reason: StopReason, fights: number): string {
+  return stopReasonMessage[reason]({ fights });
 }
