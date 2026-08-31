@@ -1,0 +1,127 @@
+<!doctype html>
+<!--
+  Not part of the app bundle — copied next to dist/index.html by render.sh at harness-run time
+  only. Loads the built app in an iframe pinned to an exact pixel size, walks every element
+  carrying direct text, and writes their rect + computed color + font metrics into a <pre> element
+  as URL-encoded JSON — render.sh reads it back out of `chromium --dump-dom`'s own stdout. Not
+  console.log: Chromium's verbose console logging wraps long messages and appends its own
+  `, source: URL (line)` trailer, which is far more fragile to parse back out than the DOM dump it
+  already produces.
+
+  The iframe's size comes from the `w`/`h` query params, NOT from the outer window. This is the
+  whole trick: Chromium's `--window-size` lands on the JS-visible viewport asynchronously and late
+  — at `load`, and even after `fonts.ready`, `window.innerWidth` still reports an earlier default
+  (measured 500x813 against a requested 390x900), while the compositor that paints `--screenshot`
+  has already caught up to the real size. An iframe sized `width: 100%` therefore laid the app out
+  at the *wrong* width — unwrapped flex rows overflowing past the viewport — and reported rects
+  that disagreed with the correctly-wrapped screenshot, which read back as contrast failures on
+  buttons whose sample point had landed next to them instead of on them.
+
+  A nested browsing context is sized by its element box, not by the OS window, so pinning the
+  iframe to exact CSS pixels makes the app's layout deterministic no matter what the outer window
+  is doing. The iframe sits at the origin, so its rects map 1:1 onto the screenshot's pixel
+  coordinates whether the window settled at the requested width or not.
+-->
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+      iframe {
+        position: absolute;
+        top: 0;
+        left: 0;
+        border: 0;
+      }
+      /* The result <pre> is appended to this same page, and the screenshot invocation runs the
+         identical script — keep it out of the pixels the contrast pass is about to sample. */
+      pre {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <iframe id="f"></iframe>
+    <script>
+      const params = new URLSearchParams(location.search);
+      const forwarded = new URLSearchParams(params);
+      forwarded.delete('target');
+      forwarded.delete('w');
+      forwarded.delete('h');
+
+      const frameW = Number(params.get('w')) || 390;
+      const frameH = Number(params.get('h')) || 900;
+
+      const frame = document.getElementById('f');
+      frame.style.width = frameW + 'px';
+      frame.style.height = frameH + 'px';
+      frame.src = (params.get('target') || 'index.html') + '?' + forwarded.toString();
+
+      function emit(id, text) {
+        const pre = document.createElement('pre');
+        pre.id = id;
+        pre.textContent = text;
+        document.body.appendChild(pre);
+      }
+
+      frame.addEventListener('load', () => {
+        const doc = frame.contentDocument;
+        const win = frame.contentWindow;
+        // Waiting on `load` alone measures the pre-webfont layout: Cinzel/EB Garamond swapping in
+        // over the fallback serif stack reflows the page, so a screenshot taken later — after the
+        // swap — no longer lines up with rects captured here. getBoundingClientRect() below forces
+        // a synchronous layout against whatever styles are current, so waiting on fonts.ready is
+        // enough; no extra frame or timeout needed.
+        const settled = doc.fonts && doc.fonts.ready ? doc.fonts.ready : Promise.resolve();
+        settled.then(measure);
+
+        function measure() {
+          try {
+            const nodes = [];
+            doc.querySelectorAll('*').forEach((el) => {
+              const hasDirectText = Array.from(el.childNodes).some(
+                (n) => n.nodeType === 3 && n.textContent.trim().length > 0,
+              );
+              if (!hasDirectText) return;
+              const rect = el.getBoundingClientRect();
+              if (rect.width === 0 || rect.height === 0) return;
+              const style = win.getComputedStyle(el);
+              if (style.visibility === 'hidden' || style.display === 'none') return;
+              nodes.push({
+                tag: el.tagName.toLowerCase(),
+                text: el.textContent.trim().slice(0, 40),
+                x: Math.round(rect.left),
+                y: Math.round(rect.top),
+                w: Math.round(rect.width),
+                h: Math.round(rect.height),
+                color: style.color,
+                fontSizePx: parseFloat(style.fontSize),
+                fontWeight: style.fontWeight,
+              });
+            });
+            // contrast.mjs cross-checks these against what render.sh asked for and against the
+            // screenshot's real dimensions, and refuses to score a run where they disagree —
+            // a misaligned measurement must be an error, never a contrast failure.
+            const meta = {
+              requestedW: frameW,
+              requestedH: frameH,
+              frameW: win.innerWidth,
+              frameH: win.innerHeight,
+              outerW: window.innerWidth,
+              outerH: window.innerHeight,
+              scrollH: doc.documentElement.scrollHeight,
+            };
+            emit('contrast-result', encodeURIComponent(JSON.stringify({ meta, nodes })));
+          } catch (e) {
+            emit('contrast-error', String(e));
+          }
+        }
+      });
+    </script>
+  </body>
+</html>

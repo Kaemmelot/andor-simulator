@@ -15,7 +15,8 @@
     "check": "pnpm i18n:compile && svelte-check --tsconfig ./tsconfig.json && eslint . && prettier --check . && vitest run",
     "format": "prettier --write .",
     "fixtures:record": "tsx scripts/record-fixtures.ts",
-    "odds:run": "tsx scripts/run-odds.ts"
+    "odds:run": "tsx scripts/run-odds.ts",
+    "render": "bash scripts/render.sh"
   },
   "dependencies": {
     "svelte-dnd-action": "0.9.79"

@@ -51,6 +51,14 @@ export default tseslint.config(
       globals: { ...globals.worker },
     },
   },
+  // The render harness's scoring script (ticket 11, spec §13.9) runs under the user's `node`,
+  // not a browser — it is not part of the dependency matrix at all.
+  {
+    files: ['scripts/**/*.mjs'],
+    languageOptions: {
+      globals: { ...globals.node },
+    },
+  },
   // config — may import nothing.
   {
     files: ['src/config.ts'],

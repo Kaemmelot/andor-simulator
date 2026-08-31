@@ -64,11 +64,20 @@ describe('openDatabase', () => {
     const factory = new IDBFactory();
     const order: string[] = [];
     let resolveFlush!: () => void;
+    let resolveFlushStarted!: () => void;
     const flushed = new Promise<void>((resolve) => (resolveFlush = resolve));
+    // Signalled from inside the flush itself, so the assertion below waits on the event it is
+    // actually about. This used to be `await setTimeout(0)` — a guess that one macrotask is enough
+    // for fake-indexeddb to dispatch `versionchange`, which is not reliably true: the run would
+    // intermittently compare an empty `order` against ['flush-start'] and fail. A `versionchange`
+    // that never fires now surfaces as this test timing out, which says what went wrong, rather
+    // than as a diff that blames the ordering the test exists to check.
+    const flushStarted = new Promise<void>((resolve) => (resolveFlushStarted = resolve));
 
     const first = await openDatabase(factory, {
       flushBeforeClose: async () => {
         order.push('flush-start');
+        resolveFlushStarted();
         await flushed;
         order.push('flush-end');
       },
@@ -80,9 +89,10 @@ describe('openDatabase', () => {
     const upgradeRequest = factory.open(DB_NAME, 2);
     upgradeRequest.onupgradeneeded = () => {};
 
-    // Give the flush a moment to actually be in flight before letting it resolve, so the ordering
-    // assertion is meaningful rather than accidentally satisfied by synchronous scheduling.
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    // The flush is in flight and `flushed` is still pending, so this pins down the thing spec §14.8
+    // actually requires: the connection stays open *for* the flush, and is not closed out from
+    // under it.
+    await flushStarted;
     expect(order).toEqual(['flush-start']);
     expect(first.objectStoreNames.length).toBeGreaterThan(0); // still open: not closed early
 
