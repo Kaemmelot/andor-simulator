@@ -239,3 +239,25 @@
   border-color: var(--color-wax);
   color: var(--color-parchment);
 }
+
+/* `<select>` is native, skinned (spec §13.3): correct ARIA and the system picker come free, and
+   this is the only part of that bargain the app has to pay for — the chrome around the closed
+   control. */
+@utility native-select {
+  appearance: none;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius);
+  background: var(--color-panel-2);
+  color: var(--color-ink);
+  padding: 0.4rem 0.75rem;
+  font-size: var(--text-sm);
+}
+
+@utility text-input {
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius);
+  background: var(--color-panel);
+  color: var(--color-ink);
+  padding: 0.4rem 0.6rem;
+  font-size: var(--text-sm);
+}

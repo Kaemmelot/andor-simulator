@@ -64,10 +64,15 @@ export const DEFAULT_TIME_BUDGET_MS = 2_000; // exposed in seconds; 0 = no limit
 // 0 = fire the auto-run as soon as the invalidation debounce settles; the setting itself is
 // `number | null`, where `null` is "off" — auto-run is on by default, with no extra delay.
 export const DEFAULT_AUTO_RUN_DELAY_MS = 0;
+export const AUTO_RUN_DELAY_LADDER = [0, 250, 1000, 3000] as const; // ms; "off" is a separate switch
 export const DEFAULT_THEME = 'system';
+// The two `play` advisories (spec §10.9) — both opt-in, both off by default.
+export const DEFAULT_SHOW_WIZARD_FLIP_HINT = false;
+export const DEFAULT_SHOW_PROJECTED_BATTLE_VALUE = false;
 export const DEFAULT_SHIELD_THRESHOLD = 5;
 export const DEFAULT_BREW_THRESHOLD = 3;
 export const DEFAULT_STRENGTH_THRESHOLD = 1;
 export const DEFAULT_ITEMS_POLICY = 'auto';
 export const DEFAULT_LOCALE = 'de';
 export const DEFAULT_TEXT_SIZE_PX = 16;
+export const TEXT_SIZE_LADDER = [16, 18, 21, 24] as const; // px (spec §13.8)

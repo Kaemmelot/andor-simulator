@@ -8,6 +8,8 @@ import {
   DEFAULT_AUTO_RUN_DELAY_MS,
   DEFAULT_FIGHT_COUNT,
   DEFAULT_LOCALE,
+  DEFAULT_SHOW_PROJECTED_BATTLE_VALUE,
+  DEFAULT_SHOW_WIZARD_FLIP_HINT,
   DEFAULT_TARGET_HALF_WIDTH,
   DEFAULT_TEXT_SIZE_PX,
   DEFAULT_THEME,
@@ -29,6 +31,9 @@ export interface Settings {
   /** Seconds' worth of milliseconds; `0` = no limit (spec §12.2). */
   timeBudgetMs: number;
   advancedDisclosureOpen: boolean;
+  /** The two `play` advisories (spec §10.9) — opt-in, off by default. */
+  showWizardFlipHint: boolean;
+  showProjectedBattleValue: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -40,6 +45,8 @@ export const DEFAULT_SETTINGS: Settings = {
   autoRunDelayMs: DEFAULT_AUTO_RUN_DELAY_MS,
   timeBudgetMs: DEFAULT_TIME_BUDGET_MS,
   advancedDisclosureOpen: false,
+  showWizardFlipHint: DEFAULT_SHOW_WIZARD_FLIP_HINT,
+  showProjectedBattleValue: DEFAULT_SHOW_PROJECTED_BATTLE_VALUE,
 };
 
 const THEMES: readonly Theme[] = ['light', 'dark', 'system'];
@@ -81,5 +88,10 @@ export function hydrateSettings(raw: Partial<Record<SettingKey, unknown>>): Sett
     autoRunDelayMs,
     timeBudgetMs: num('timeBudgetMs', DEFAULT_SETTINGS.timeBudgetMs),
     advancedDisclosureOpen: bool('advancedDisclosureOpen', DEFAULT_SETTINGS.advancedDisclosureOpen),
+    showWizardFlipHint: bool('showWizardFlipHint', DEFAULT_SETTINGS.showWizardFlipHint),
+    showProjectedBattleValue: bool(
+      'showProjectedBattleValue',
+      DEFAULT_SETTINGS.showProjectedBattleValue,
+    ),
   };
 }

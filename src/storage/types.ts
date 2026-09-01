@@ -108,4 +108,6 @@ export type SettingKey =
   | 'autoRunPrecision'
   | 'autoRunDelayMs'
   | 'timeBudgetMs'
-  | 'advancedDisclosureOpen';
+  | 'advancedDisclosureOpen'
+  | 'showWizardFlipHint'
+  | 'showProjectedBattleValue';

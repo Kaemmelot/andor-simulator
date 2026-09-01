@@ -37,6 +37,7 @@
     lastRun,
     manualFightCap,
     isDragonFight,
+    runDisabled = false,
     onModeChange,
     onRun,
     onStop,
@@ -49,6 +50,8 @@
     lastRun: RunRecord | null;
     manualFightCap: number;
     isDragonFight: boolean;
+    /** Errors block the Run button; warnings block nothing (spec §6). */
+    runDisabled?: boolean;
     onModeChange: (mode: BattleMode) => void;
     onRun: () => void;
     onStop: () => void;
@@ -101,7 +104,12 @@
   </div>
 
   <div class="flex items-center gap-3">
-    <button type="button" class="selector-tab" onclick={running ? onStop : onRun}>
+    <button
+      type="button"
+      class="selector-tab"
+      disabled={!running && runDisabled}
+      onclick={running ? onStop : onRun}
+    >
       {running ? m.rail_stop() : m.rail_run()}
     </button>
     {#if run.kind === 'done' && run.reason !== null}
@@ -185,13 +193,21 @@
       <details bind:open={histogramOpen}>
         <summary class="cursor-pointer text-sm">{m.rail_histogram_toggle()}</summary>
         <div class="mt-2 flex flex-col gap-2">
-          <div class="nums flex items-end gap-1" style="height: 4rem">
+          <!-- The bars are direct children of this fixed-height row on purpose: a percentage
+               `height` only resolves against an ancestor with a non-auto height, and an
+               intermediate flex column here (auto height, sized by its own label/count content)
+               made every bar compute to 0 and disappear, leaving only the numbers below it. -->
+          <div class="nums flex h-16 items-end gap-1">
             {#each histogramBins as bin (bin.label)}
-              <div class="flex flex-1 flex-col items-center gap-1">
-                <div
-                  class="w-full bg-(--color-gold)"
-                  style="height: {histogramMax === 0 ? 0 : (bin.count / histogramMax) * 100}%"
-                ></div>
+              <div
+                class="flex-1 bg-(--color-gold)"
+                style="height: {histogramMax === 0 ? 0 : (bin.count / histogramMax) * 100}%"
+              ></div>
+            {/each}
+          </div>
+          <div class="nums flex gap-1">
+            {#each histogramBins as bin (bin.label)}
+              <div class="flex flex-1 flex-col items-center gap-0.5">
                 <span class="text-xs">{bin.label}</span>
                 <span class="text-xs">{bin.count}</span>
               </div>
@@ -221,32 +237,37 @@
 </aside>
 
 {#snippet heroTable()}
-  <table class="nums mt-2 w-full border-collapse text-sm">
-    <thead>
-      <tr class="border-b border-(--color-rule) text-left">
-        <th class="py-1 pr-2 font-normal">{m.rail_table_hero()}</th>
-        <th class="py-1 pr-2 font-normal">{m.rail_table_knockout()}</th>
-        <th class="py-1 pr-2 font-normal">{m.rail_table_willpower_left()}</th>
-        <th class="py-1 font-normal">{m.rail_table_strength_loss()}</th>
-      </tr>
-    </thead>
-    <tbody>
-      {#each report?.heroes ?? [] as hero (hero.kind)}
-        <tr class="border-b border-(--color-rule)">
-          <td class="py-1 pr-2">{heroLabel(hero.kind)}</td>
-          <td class="py-1 pr-2">{@render pct(hero.knockOutChance)}</td>
-          <td class="py-1 pr-2">
-            {#if hero.willpowerLeftIfSurvived === null}
-              &mdash;
-            {:else}
-              {@render mean(hero.willpowerLeftIfSurvived)}
-            {/if}
-          </td>
-          <td class="py-1">{@render pct(hero.expectedStrengthLoss)}</td>
+  <!-- `overflow-x-auto`, not a narrower column: the header text (e.g. "willpower left, if not
+       knocked out") is what's wide, and truncating or abbreviating it would break the "no
+       abbreviations reach the user" rule (spec §13.4) just as much here as on a config field. -->
+  <div class="overflow-x-auto">
+    <table class="nums mt-2 w-full border-collapse text-sm">
+      <thead>
+        <tr class="border-b border-(--color-rule) text-left">
+          <th class="py-1 pr-2 font-normal">{m.rail_table_hero()}</th>
+          <th class="py-1 pr-2 font-normal">{m.rail_table_knockout()}</th>
+          <th class="py-1 pr-2 font-normal">{m.rail_table_willpower_left()}</th>
+          <th class="py-1 font-normal">{m.rail_table_strength_loss()}</th>
         </tr>
-      {/each}
-    </tbody>
-  </table>
+      </thead>
+      <tbody>
+        {#each report?.heroes ?? [] as hero (hero.kind)}
+          <tr class="border-b border-(--color-rule)">
+            <td class="py-1 pr-2">{heroLabel(hero.kind)}</td>
+            <td class="py-1 pr-2">{@render pct(hero.knockOutChance)}</td>
+            <td class="py-1 pr-2">
+              {#if hero.willpowerLeftIfSurvived === null}
+                &mdash;
+              {:else}
+                {@render mean(hero.willpowerLeftIfSurvived)}
+              {/if}
+            </td>
+            <td class="py-1">{@render pct(hero.expectedStrengthLoss)}</td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
 {/snippet}
 
 {#snippet pct(estimate: Estimate, halfWidthClass: string = '')}
