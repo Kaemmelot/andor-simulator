@@ -1539,6 +1539,13 @@ device. **Both constants are named in `config.ts`.**
 hatch when the worker fails to acknowledge a cancel within a timeout — a bug backstop, never the normal
 path.
 
+**Between batches the loop yields with a `MessagePort` message, not a timer.** *(Amended after ticket
+14.)* It has to be a **task** and not a microtask, or `self.onmessage` never runs and a cancel could not
+land within a batch at all. It must not be a **timer**, for two measured reasons: nested `setTimeout(0)`
+is clamped to 4 ms past nesting level 5, which is ~6 s of pure idle across §12.2's 100 000-fight ceiling;
+and under the render harness's `--virtual-time-budget` (§13.9) a worker's timers are on the page's
+fast-forwarded clock, which stalled the loop at 448 fights.
+
 `cancelled` carries a **reason**: **`user-stopped` keeps the partial snapshot**, `superseded` discards
 it, because those numbers describe a configuration no longer on screen.
 
@@ -1918,7 +1925,10 @@ with every panel closed and the harness cannot click, so `index.html` also reads
 parameter** (`panel=hero:warrior`, `panel=creature`, …) alongside `theme=` and `size=`, purely so a
 config card can be screenshotted at all, and a **`run=<fights>`** parameter that starts one manual
 run — §8.6's three tiers exist only after a run finishes, so without it the rail, which §8 calls the
-app, is the one surface the harness never measures.
+app, is the one surface the harness never measures. **`storage=memory`** boots straight onto §14.10's
+in-memory store, which keeps the app's mount time off the critical path and, because the screenshot and
+the contrast rects come from two separate Chromium invocations, removes the window in which those two
+could disagree about what was on screen.
 
 *(Amended after ticket 14.)* **Under `--virtual-time-budget`, the worker shares the page's clock.**
 This is the one platform fact the `run=` combos turn on, and it cost a day to find. The budget
