@@ -1,0 +1,49 @@
+<!doctype html>
+<!--
+  Third throwaway diagnostic (see idb-probe.html, worker-probe.html; spec §13.9). The question:
+  under `--virtual-time-budget`, does a pending network fetch *hold* the clock?
+
+  It matters because the rail can only be photographed after a real run, and a run happens in a
+  worker that needs real milliseconds the virtual clock will not give it — the main thread goes
+  idle the moment it posts to the worker, the clock jumps to the end of the budget, and the page is
+  captured with `value="0" max="2000"` in its progress bar. If a slow request holds the clock, the
+  harness can buy the worker the real time it needs. If it does not, `run=` is not achievable this
+  way and the honest move is to say so.
+
+  Reading it: the timers are scheduled at 200 ms and 8000 ms of *virtual* time, and the fetch sleeps
+  1500 ms of *real* time.
+
+    * clock HELD    -> "fetch resolved" prints at a small virtual time, and the 8000 ms timer prints
+                       after it.
+    * clock NOT HELD-> the 8000 ms timer prints first, at virtual 8000 ms, having fast-forwarded
+                       straight past a fetch that is still in flight.
+
+  Run it via scripts/probe.sh, which serves this directory with scripts/serve.py.
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Virtual time probe</title>
+  </head>
+  <body>
+    <pre id="out">nothing ran</pre>
+    <script>
+      const lines = [];
+      const out = document.getElementById('out');
+      const startedAt = Date.now();
+      const put = (line) => {
+        lines.push(`${String(Date.now() - startedAt).padStart(6)}ms  ${line}`);
+        out.textContent = lines.join('\n');
+      };
+
+      put('start');
+      setTimeout(() => put('timer 200ms fired'), 200);
+      setTimeout(() => put('timer 8000ms fired'), 8000);
+
+      const realStart = performance.now();
+      fetch('__wait?ms=1500')
+        .then(() => put(`fetch resolved (real ${Math.round(performance.now() - realStart)}ms)`))
+        .catch((error) => put('fetch failed: ' + error));
+    </script>
+  </body>
+</html>

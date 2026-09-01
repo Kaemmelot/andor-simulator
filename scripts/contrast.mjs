@@ -141,6 +141,20 @@ if (!match) {
 }
 const { meta, nodes } = JSON.parse(decodeURIComponent(match[1]));
 
+// A plausibility floor on what was measured at all, which the `checked === 0` guard at the bottom
+// is too weak to be: this harness renders exactly one app, and its narrowest screen still carries
+// the rail, the roster and the config row — dozens of text nodes. When it came back with *one*,
+// that one was "Wird geladen ...", and the run reported a clean contrast pass over a loading
+// message. A number this low means the page under measurement is not the app.
+const MIN_PLAUSIBLE_NODES = 10;
+if (nodes.length < MIN_PLAUSIBLE_NODES) {
+  fail(
+    `only ${nodes.length} text node(s) in the whole page (expected at least ` +
+      `${MIN_PLAUSIBLE_NODES}) — this is not the app. First: ` +
+      `${nodes.map((node) => `"${node.text}"`).join(', ') || '(none)'}`,
+  );
+}
+
 // The iframe is pinned in CSS pixels, so this should be exact. If it ever isn't, the rects below
 // describe a layout the screenshot does not show, and every ratio computed from them is fiction —
 // which is precisely the failure mode this harness shipped with, silently, before the pinning:
@@ -155,11 +169,41 @@ if (meta.frameW !== expectW || meta.frameH !== expectH) {
   );
 }
 
+// A colour emoji paints its own pixels across its whole rect, so the "background" sampled behind
+// one is the glyph itself — the boar's hide, the cog's steel — and the computed `color` it is
+// scored against is a colour that was never drawn. That is not a contrast measurement, it is a
+// comparison between a glyph and the colour it ignores, and it read back as 2.04:1 and 2.95:1
+// failures on nodes that are perfectly legible.
+//
+// This is §13.10's one carve-out, "genuinely non-informational pixels", and it is safe here for a
+// reason the app guarantees rather than a hope: spec §13.4 requires **emoji + name, never emoji
+// alone**, so no emoji in this app is ever the only carrier of anything. The test is deliberately
+// narrow — U+2600–U+27BF and everything from U+1F000 up, plus the joiners — so the pips (`●○`,
+// U+25CF/U+25CB), the fold arrows (`▴▾`) and `±`/`×` all stay scored. Widening it is how this
+// carve-out would turn into a way to silence real failures.
+const JOINERS = new Set([0xfe0e, 0xfe0f, 0x200d, 0x20e3]);
+function isDecorativeGlyphs(text) {
+  const points = [...text].map((char) => char.codePointAt(0));
+  if (points.length === 0) return false;
+  return points.every(
+    (cp) =>
+      JOINERS.has(cp) ||
+      (cp >= 0x1f000 && cp <= 0x1ffff) ||
+      (cp >= 0x2600 && cp <= 0x27bf) ||
+      (cp >= 0x1f3fb && cp <= 0x1f3ff),
+  );
+}
+
 // --- score ---------------------------------------------------------------------------------------
 let failures = 0;
 let checked = 0;
 let offscreen = 0;
+let decorative = 0;
 for (const node of nodes) {
+  if (isDecorativeGlyphs(node.text)) {
+    decorative++;
+    continue;
+  }
   const fg = parseCssColor(node.color);
   if (!fg) continue;
 
@@ -189,7 +233,9 @@ for (const node of nodes) {
   }
 }
 
-const skipped = offscreen ? `, ${offscreen} below the fold` : '';
+const skipped =
+  (offscreen ? `, ${offscreen} below the fold` : '') +
+  (decorative ? `, ${decorative} emoji not scored` : '');
 const tally = `${checked} text nodes checked${skipped}`;
 if (checked === 0) {
   fail(`no text nodes could be scored${skipped} — the harness measured nothing.`);

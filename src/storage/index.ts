@@ -35,6 +35,8 @@ export type { LoadedRecord } from './reader';
 export type { StorageWarning } from './quota';
 export type { LiveStore } from './live';
 export { HistorySaveError } from './history';
+// The no-storage fallback (spec §14.10) — a shipped `AndorStorage`, not a test double.
+export { createMemoryStorage } from './memory';
 
 const BROADCAST_CHANNEL_NAME = 'andor-live';
 

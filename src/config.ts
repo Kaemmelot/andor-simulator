@@ -19,6 +19,11 @@
 // Persistence
 export const AUTOSAVE_KEEP = 100;
 export const STORAGE_WARN_FRACTION = 0.8;
+/** How long `createAppState` waits for IndexedDB before booting on an in-memory store instead
+ *  (spec §14.10). Generous on purpose: losing this race costs a session's persistence, while not
+ *  having the bound at all costs the whole app — a browser that never answers `indexedDB.open`
+ *  (a private window, the headless render harness) otherwise hangs on the loading message. */
+export const STORAGE_OPEN_TIMEOUT_MS = 3_000;
 
 // Worker protocol
 export const STREAM_INTERVAL_MS = 100;

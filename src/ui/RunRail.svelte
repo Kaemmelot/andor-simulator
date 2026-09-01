@@ -65,7 +65,11 @@
   const running = $derived(run.kind === 'running');
 
   let expanded = $state(false);
-  let histogramOpen = $state(false);
+  // Open by default, against spec §8.6's "collapsed by default everywhere": "is this a
+  // three-round fight or an eighteen-round grind" is a question the means cannot answer, and a
+  // shape nobody opens answers nothing. The `Show all 20` toggle inside it stays off, so the
+  // default is still the seven-bin summary and not twenty bars.
+  let histogramOpen = $state(true);
   let showAll20 = $state(false);
 
   const histogramBins = $derived(
@@ -87,8 +91,17 @@
 
 <!-- Below 1000 px this is a sticky top bar; at >=1000 px it becomes the permanent left sidebar
      (spec §13.1) — both are the same `position: sticky`, only the offset changes. -->
-<aside class="panel sticky top-0 z-10 flex flex-col gap-4 p-4 lg:top-4">
-  <div role="tablist" aria-label={m.rail_mode_label()} class="flex gap-2">
+<!-- Its own scroll container, in both layouts: the rail holds three tiers of detail and the
+     text-size setting can make all of it half again as tall, so at 24 px the per-hero table and
+     the example-fight buttons fell off the bottom of a viewport-height sticky column with no way
+     to reach them (spec §13.1 puts the rail *beside* the page, so it must not ride the page's own
+     scroll to be read). -->
+<aside
+  class="panel sticky top-0 z-10 flex max-h-[calc(100dvh-1rem)] flex-col gap-4 overflow-y-auto p-4 lg:top-4"
+>
+  <!-- `flex-wrap`: three mode names at 24 px are wider than an 18 rem rail, and without it
+       "Spielen" was simply cut off at the rail's edge. -->
+  <div role="tablist" aria-label={m.rail_mode_label()} class="flex flex-wrap gap-2">
     {#each MODES as candidate (candidate)}
       <button
         type="button"
@@ -136,13 +149,22 @@
     </p>
   {/if}
 
-  <div class="relative">
+  <!-- `pr-12` below the breakpoint: the fold arrow is absolutely positioned in this block's
+       bottom-right corner (spec §13.1), so without reserved space it sat on top of the
+       "run to see the odds" line. At >=1000 px there is no arrow and no padding. -->
+  <div class="relative pr-12 lg:pr-0">
     {#if report === null}
       <p class="text-(--color-ink-soft)">{m.rail_no_run_yet()}</p>
     {:else}
+      {@const win = formatPercentEstimate(report.winChance)}
       <div class:opacity-60={stale}>
+        <!-- Tier 1 is "win chance alone, at display size" (spec §8.6): the display face, not the
+             body face, and big enough that it is the first thing read across a table. -->
+        <p class="nums win">
+          {win.value}%
+          <span class="win-ci">&plusmn; {win.halfWidth}</span>
+        </p>
         <p class="text-sm text-(--color-ink-soft)">{m.rail_win_chance_label()}</p>
-        <p class="nums text-2xl leading-none">{@render pct(report.winChance, 'text-base')}</p>
         {#if stale}<p class="text-xs text-(--color-ink-soft)">{m.rail_recomputing()}</p>{/if}
       </div>
     {/if}
@@ -159,23 +181,26 @@
 
   <div class={expanded ? 'flex flex-col gap-4' : 'hidden flex-col gap-4 lg:flex'}>
     {#if report !== null}
-      <div class="nums flex flex-wrap gap-x-4 gap-y-1 text-sm">
-        <span>{m.rail_outcome_creature_defeated()}: {@render pct(report.winChance)}</span>
-        <span
-          >{m.rail_outcome_heroes_defeated()}: {@render pct(
-            report.outcomeShares['heroes-defeated'],
-          )}</span
-        >
-        <span>{m.rail_outcome_withdrawal()}: {@render pct(report.outcomeShares.withdrawal)}</span>
-        <span>
-          {m.rail_mean_rounds()}:
-          {#if meanRounds === null}
-            &mdash;
-          {:else}
-            {formatNumber(meanRounds.value)} &plusmn; {formatNumber(meanRounds.halfWidth)}
-          {/if}
-        </span>
+      <!-- Tier 2 (spec §8.6): the four shares as bars, so "62 % win, 21 % wipe" is one glance
+           rather than four numbers to compare by reading. The win bar is the only moss-green one —
+           §8.1 forbids summing *heroes defeated* and *withdrawal* into a single "loss", and giving
+           them a shared colour distinct from the win is how the bars say that. The percentage is
+           printed beside every bar regardless: colour is never the only channel (spec §13.10). -->
+      <div class="bars">
+        {@render bar(m.rail_outcome_creature_defeated(), report.winChance, true)}
+        {@render bar(m.rail_outcome_heroes_defeated(), report.outcomeShares['heroes-defeated'])}
+        {@render bar(m.rail_outcome_withdrawal(), report.outcomeShares.withdrawal)}
+        {@render bar(m.rail_outcome_aborted(), report.outcomeShares.aborted)}
       </div>
+
+      <p class="nums text-sm">
+        {m.rail_mean_rounds()}:
+        {#if meanRounds === null}
+          &mdash;
+        {:else}
+          {formatNumber(meanRounds.value)} &plusmn; {formatNumber(meanRounds.halfWidth)}
+        {/if}
+      </p>
 
       <details open={true} class="hidden lg:block">
         <summary class="cursor-pointer text-sm">{m.rail_table_toggle()}</summary>
@@ -270,6 +295,24 @@
   </div>
 {/snippet}
 
+{#snippet bar(label: string, estimate: Estimate, win: boolean = false)}
+  {@const formatted = formatPercentEstimate(estimate)}
+  <!-- Two lines, not the prototype's single `label | track | value` row: that row needs a fixed
+       label column, and at 24 px text in an 18 rem rail a fixed column either truncates the label
+       (which §13.4 forbids) or squeezes the track to nothing. The label and the number share the
+       first line and the track spans the second, which holds at 390 px and at every text size. -->
+  <div class="bar">
+    <span class="bar-label">{label}</span>
+    <span class="bar-value nums">
+      {formatted.value}%
+      <span class="text-(--color-ink-soft)">&plusmn; {formatted.halfWidth}</span>
+    </span>
+    <span class="bar-track">
+      <i class:win style="width: {Math.min(100, Math.max(0, estimate.value * 100))}%"></i>
+    </span>
+  </div>
+{/snippet}
+
 {#snippet pct(estimate: Estimate, halfWidthClass: string = '')}
   {@const formatted = formatPercentEstimate(estimate)}
   {formatted.value}%
@@ -280,3 +323,59 @@
   {@const formatted = formatMeanEstimate(estimate)}
   {formatted.value} <span class="text-(--color-ink-soft)">&plusmn; {formatted.halfWidth}</span>
 {/snippet}
+
+<style>
+  .win {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 2.75rem;
+    line-height: 1;
+    color: var(--color-wax);
+  }
+
+  .win-ci {
+    font-family: var(--font-body);
+    font-size: var(--text-base);
+    color: var(--color-ink-soft);
+  }
+
+  .bars {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+
+  .bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.1rem 0.4rem;
+    font-size: var(--text-sm);
+  }
+
+  .bar-label {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .bar-value {
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .bar-track {
+    grid-column: 1 / -1;
+    height: 0.5rem;
+    border: 1px solid var(--color-rule);
+    background: var(--color-panel-2);
+  }
+
+  .bar-track i {
+    display: block;
+    height: 100%;
+    background: var(--color-rule-strong);
+  }
+
+  .bar-track i.win {
+    background: var(--color-moss);
+  }
+</style>

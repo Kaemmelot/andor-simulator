@@ -22,6 +22,7 @@
   let {
     min,
     max,
+    minSelectable = min,
     value,
     label,
     bands = [],
@@ -34,6 +35,11 @@
   }: {
     min: number;
     max: number;
+    /** The lowest cell that can actually be *set*, when the strip is printed wider than its legal
+     *  range. Willpower prints a 0 — the board has that field and the three rows only break 7/7/7
+     *  with it — but 0 is a knocked-out hero, not a configuration, so the cell is shown and
+     *  refused. Defaults to `min`, which is every other track. */
+    minSelectable?: number;
     value: number;
     label: string;
     bands?: readonly TrackBand[];
@@ -70,7 +76,7 @@
     digitBuffer += digit;
     if (digitTimer) clearTimeout(digitTimer);
     digitTimer = setTimeout(() => {
-      const next = commitDigitBuffer(digitBuffer, min, max);
+      const next = commitDigitBuffer(digitBuffer, minSelectable, max);
       digitBuffer = '';
       digitTimer = undefined;
       if (next !== null) commit(next);
@@ -83,12 +89,12 @@
       case 'delta':
         event.preventDefault();
         clearDigitBuffer();
-        commit(clampToTrack(value + step.amount, min, max));
+        commit(clampToTrack(value + step.amount, minSelectable, max));
         break;
       case 'bound':
         event.preventDefault();
         clearDigitBuffer();
-        commit(step.to === 'min' ? min : max);
+        commit(step.to === 'min' ? minSelectable : max);
         break;
       case 'digit':
         event.preventDefault();
@@ -118,7 +124,7 @@
     role="slider"
     tabindex="0"
     aria-labelledby={labelId}
-    aria-valuemin={min}
+    aria-valuemin={minSelectable}
     aria-valuemax={max}
     aria-valuenow={value}
     aria-valuetext={currentValueText}
@@ -129,12 +135,14 @@
     {#each rows as row, rowIndex (rowIndex)}
       <div class="track-row">
         {#each row as cell (cell)}
+          {@const selectable = cell >= minSelectable}
           <div
             class="track-cell"
             class:current={cell === value}
-            style:background={bandColorForCell(cell, bands)}
+            class:unselectable={!selectable}
+            style:background={selectable ? bandColorForCell(cell, bands) : undefined}
             aria-hidden="true"
-            onpointerdown={() => onCellPointerDown(cell)}
+            onpointerdown={selectable ? () => onCellPointerDown(cell) : undefined}
           >
             {cell}
           </div>
@@ -191,6 +199,18 @@
     cursor: pointer;
     touch-action: none;
     user-select: none;
+  }
+
+  /* Printed, never set: the willpower strip's 0 (spec §13.2). Out of the band colouring too — it
+     is not part of a die-count band, it is the field a knocked-out hero's marker sits on. */
+  .track-cell.unselectable {
+    background: transparent;
+    border-style: dashed;
+    /* Not ink-faint: over the leather band colours the harness measured it at 3.64:1, under the
+       4.5:1 floor. The cell is unselectable, not disabled — it is a printed field of the board
+       that happens to be unreachable, and §13.10's disabled-state carve-out does not cover it. */
+    color: var(--color-ink-soft);
+    cursor: default;
   }
 
   .track-cell.current {

@@ -12,7 +12,12 @@
   import { m } from './i18n';
   import { type AppState, type BattleMode, type Settings, createAppState } from './state';
   import CreaturePanel from './ui/CreaturePanel.svelte';
-  import { applyCreaturePreset, effectivePlayerCount } from './ui/creature-presets';
+  import {
+    applyCreaturePreset,
+    creatureDisplayName,
+    effectivePlayerCount,
+  } from './ui/creature-presets';
+  import { PANEL_EMOJI } from './ui/emoji';
   import GroupPanel from './ui/GroupPanel.svelte';
   import HeroPanel from './ui/HeroPanel.svelte';
   import HeroRoster from './ui/HeroRoster.svelte';
@@ -28,6 +33,20 @@
   const params = new URLSearchParams(window.location.search);
   const requestedTheme = params.get('theme');
   const requestedSize = Number(params.get('size'));
+  // `panel=hero:warrior` / `panel=creature` … — the harness's only way to screenshot an *open*
+  // panel, since the app starts with all of them closed and the harness cannot click. Read once,
+  // as the initial value of `openPanel` below, so it is a starting point and not a lock.
+  const requestedPanel = params.get('panel');
+  // `run=2000` — likewise the harness's only way to photograph the rail with numbers in it. The
+  // whole of §8.6's three tiers (the win chance, the outcome bars, the per-hero table, the
+  // histogram) exists only after a run has finished, so without this the app's single most
+  // important surface is the one surface never measured. A count, not a flag: the harness wants a
+  // few thousand fights that finish immediately, not the 10 000 a user would ask for.
+  const requestedRun = Number(params.get('run'));
+  // `storage=memory` — the harness declining IndexedDB up front instead of booting through the 3 s
+  // timeout that a headless Chromium always spends anyway. Deterministic and immediate, which is
+  // what a screenshot pipeline needs; the fallback itself still ships and is unit-tested.
+  const inMemoryStorage = params.get('storage') === 'memory';
 
   /**
    * The app's real frame (spec §13.1): two selector rows and exactly one open panel, the rail, and
@@ -36,12 +55,22 @@
    */
   type PanelId = `hero:${HeroKind}` | 'creature' | 'group' | 'settings';
 
+  const PANEL_IDS: readonly PanelId[] = [
+    'hero:warrior',
+    'hero:archer',
+    'hero:dwarf',
+    'hero:wizard',
+    'creature',
+    'group',
+    'settings',
+  ];
+
   let appState = $state<AppState | null>(null);
-  let openPanel = $state<PanelId | null>(null);
+  let openPanel = $state<PanelId | null>(PANEL_IDS.find((id) => id === requestedPanel) ?? null);
 
   $effect(() => {
     let cancelled = false;
-    createAppState().then((created) => {
+    createAppState({ inMemoryStorage }).then((created) => {
       if (!cancelled) appState = created;
     });
     return () => {
@@ -67,11 +96,59 @@
   // message *functions* and call them at render time): this stores the called-through *strings*,
   // so it has to re-run on every locale switch rather than freezing whichever locale was active
   // when the component first mounted.
-  const configPanels = $derived<{ id: PanelId; label: string }[]>([
-    { id: 'creature', label: m.panel_creature() },
-    { id: 'group', label: m.panel_group() },
-    { id: 'settings', label: m.panel_settings() },
+  const configPanels = $derived<{ id: PanelId; label: string; emoji: string; hints: string[] }[]>([
+    {
+      id: 'creature',
+      label: m.panel_creature(),
+      emoji: PANEL_EMOJI.creature,
+      hints:
+        editableState === null
+          ? []
+          : [
+              creatureDisplayName(editableState.creature),
+              `${m.track_strength_label()} ${editableState.creature.strength}`,
+            ],
+    },
+    {
+      id: 'group',
+      label: m.panel_group(),
+      emoji: PANEL_EMOJI.group,
+      hints:
+        editableState === null
+          ? []
+          : [
+              allySummary(editableState.allies),
+              `${m.group_panel_player_count_label()} ${effectivePlayerCount(
+                editableState.heroes,
+                editableState.setup.playerCountOverride,
+              )}`,
+            ],
+    },
+    {
+      id: 'settings',
+      label: m.panel_settings(),
+      emoji: PANEL_EMOJI.settings,
+      hints:
+        appState === null
+          ? []
+          : [
+              m.chip_hint_fights({ count: appState.settings.manualFightCount }),
+              editableState === null
+                ? ''
+                : editableState.setup.difficulty === 'easy'
+                  ? m.difficulty_easy()
+                  : m.difficulty_normal(),
+            ],
+    },
   ]);
+
+  function allySummary(allies: { thorald: boolean; dwarves: boolean }): string {
+    const names = [
+      allies.thorald ? m.ally_thorald() : null,
+      allies.dwarves ? m.ally_dwarves() : null,
+    ].filter((name): name is NonNullable<typeof name> => name !== null);
+    return names.length === 0 ? m.chip_hint_no_ally() : names.join(', ');
+  }
 
   function selectPanel(id: PanelId): void {
     openPanel = openPanel === id ? null : id;
@@ -193,6 +270,38 @@
     document.documentElement.dataset.theme = themeDataAttr;
     document.documentElement.style.setProperty('--app-text-size', `${textSizePx}px`);
   });
+
+  // The render harness's readiness signal (spec §13.9): `createAppState` is async, so "the page
+  // loaded" and "the app rendered" are different moments, and every harness invocation that
+  // guessed at the gap between them measured the loading paragraph instead of the app. This is
+  // the event they wait on. Set from an effect rather than at module scope so it means *the
+  // config surface is on screen*, which is what the harness is there to photograph.
+  $effect(() => {
+    if (appState !== null) document.documentElement.dataset.appReady = 'true';
+  });
+
+  // `run=`'s half of the same contract. The run is asynchronous twice over — a worker computes it
+  // and streams partial aggregates back — so "the app is up" says nothing about whether the rail
+  // has numbers in it yet. `data-run-complete` is set only once a run has actually finished *and*
+  // produced an aggregate, and the harness refuses to score a `run=` combo without it: a rail
+  // screenshotted mid-run, or after a run that silently never started, must fail rather than
+  // quietly photograph an empty column.
+  let runStarted = false;
+  $effect(() => {
+    const state = appState;
+    if (state === null || runStarted || !Number.isFinite(requestedRun) || requestedRun <= 0) return;
+    runStarted = true;
+    state.setSetting('manualFightCount', requestedRun);
+    state.runManual();
+  });
+
+  $effect(() => {
+    const state = appState;
+    if (state === null) return;
+    if (state.run.kind === 'done' && state.aggregate !== null) {
+      document.documentElement.dataset.runComplete = 'true';
+    }
+  });
 </script>
 
 {#if appState === null}
@@ -200,8 +309,12 @@
 {:else}
   {@const state = appState}
   {@const editable = editableState}
+  <!-- The two side columns are sized in `rem`, never in `px`: `html { font-size }` *is* the
+       text-size setting (spec §13.8), so a `280px` rail keeps its width while everything inside it
+       grows, and at 21/24 px every label in the rail wrapped. In `rem` the three columns scale
+       with the type, exactly as `max-w-6xl` already does. -->
   <main
-    class="mx-auto flex max-w-6xl flex-col gap-4 p-4 lg:grid lg:grid-cols-[280px_1fr_320px] lg:items-start lg:gap-6"
+    class="mx-auto flex max-w-6xl flex-col gap-4 p-4 lg:grid lg:grid-cols-[18rem_minmax(0,1fr)_20rem] lg:items-start lg:gap-6"
   >
     <RunRail
       mode={state.mode}
@@ -219,8 +332,18 @@
     />
 
     <section class="flex flex-col gap-4">
+      <!-- Spec §14.10: everything works, nothing survives a reload, and the app says so rather
+           than letting the user configure a battle it is quietly going to forget. -->
+      {#if !state.storageAvailable}
+        <p
+          role="note"
+          class="rounded border border-(--color-wax) bg-(--color-panel-2) p-2 text-sm text-(--color-wax)"
+        >
+          {m.storage_unavailable()}
+        </p>
+      {/if}
       <HeroRoster
-        order={(editable?.heroes ?? []).map((hero) => hero.kind)}
+        heroes={editable?.heroes ?? []}
         selected={openPanel?.startsWith('hero:') ? (openPanel.slice(5) as HeroKind) : null}
         locale={state.settings.locale}
         onselect={(kind) => selectPanel(`hero:${kind}`)}
@@ -277,7 +400,10 @@
       {/if}
     </section>
 
-    <aside class="panel hidden flex-col gap-2 p-4 lg:flex">
+    <!-- "History is its own scroll container ... It never rides the page" (spec §13.7). -->
+    <aside
+      class="panel sticky top-4 hidden max-h-[calc(100dvh-2rem)] flex-col gap-2 overflow-y-auto p-4 lg:flex"
+    >
       <h2 class="text-lg">{m.history_heading()}</h2>
     </aside>
   </main>

@@ -106,3 +106,17 @@ export function setHerbSlotLocked(
     return { ...hero, items: { ...hero.items, herbs } };
   });
 }
+
+/** Puts `slot` down: the token leaves whoever held it and belongs to nobody again. The inverse of
+ *  `assignHerbSlot`, and the reason an item chip can be pressed *off* as well as on — a herb given
+ *  to the wrong hero was otherwise only ever movable to a different one (spec §13.4). */
+export function releaseHerbSlot(heroes: readonly HeroState[], slot: HerbSlotId): HeroState[] {
+  const at = locateSlot(heroes, slot);
+  if (at === null) return heroes.slice();
+
+  return heroes.map((hero, index) => {
+    if (index !== at.heroIndex) return hero;
+    const herbs = hero.items.herbs.filter((_, i) => i !== at.herbIndex);
+    return { ...hero, items: { ...hero.items, herbs } };
+  });
+}

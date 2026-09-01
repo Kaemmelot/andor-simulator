@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { HeroKind, HeroState } from '../engine';
-import { assignHerbSlot, herbSlotStates, setHerbSlotLocked } from './herb-tokens';
+import { assignHerbSlot, herbSlotStates, releaseHerbSlot, setHerbSlotLocked } from './herb-tokens';
 
 function hero(kind: HeroKind, herbs: HeroState['items']['herbs'] = []): HeroState {
   return {
@@ -96,6 +96,25 @@ describe('assignHerbSlot', () => {
     expect(next.find((h) => h.kind === 'archer')!.items.herbs).toEqual([
       { bonus: 4, locked: true },
     ]);
+  });
+});
+
+describe('releaseHerbSlot', () => {
+  it('takes the token away from its holder and gives it to nobody', () => {
+    const heroes = [
+      hero('warrior', [{ bonus: 3, locked: true }]),
+      hero('archer'),
+      hero('dwarf'),
+      hero('wizard'),
+    ];
+    const next = releaseHerbSlot(heroes, 'herb3');
+    expect(next.find((h) => h.kind === 'warrior')!.items.herbs).toEqual([]);
+    expect(herbSlotStates(next).find((slot) => slot.id === 'herb3')!.holder).toBeNull();
+  });
+
+  it('is a no-op for an unassigned slot', () => {
+    const heroes = ORDER.map((kind) => hero(kind));
+    expect(releaseHerbSlot(heroes, 'herb4b')).toEqual(heroes);
   });
 });
 

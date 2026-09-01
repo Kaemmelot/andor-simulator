@@ -4,7 +4,7 @@
 // spec §14.2), `afterMutation` (persist + invalidate, spec §11.8, §14.6) — so "one invalidation
 // rule, stated once" is a fact about the code, not just the spec prose.
 
-import { APP_VERSION, DEFAULT_DEBOUNCE_MS } from '../config';
+import { APP_VERSION, DEFAULT_DEBOUNCE_MS, STORAGE_OPEN_TIMEOUT_MS } from '../config';
 import {
   type Answer,
   type BattleState,
@@ -33,6 +33,7 @@ import {
   type SettingKey,
   type StoredAggregate,
   type TracePoint,
+  createMemoryStorage,
   openStorage,
 } from '../storage';
 import { type WorkerClient, createWorkerClient } from '../worker/client';
@@ -81,6 +82,9 @@ export interface AppState {
   /** A higher-major-`schemaVersion` live record was loaded read-only (spec §5.9, §14.8) — every
    *  mutating method is still callable, but nothing about that is safe; callers should gate on it. */
   readonly readOnly: boolean;
+  /** `false` when IndexedDB could not be opened and the session is running on an in-memory store
+   *  (spec §14.10): everything works, nothing survives a reload, and the UI has to say so. */
+  readonly storageAvailable: boolean;
 
   setMode(mode: BattleMode): void;
   /** Edits `configState` in place (spec §14.1's "editing in `odds` at round 0 edits the live state
@@ -179,6 +183,7 @@ class AppStateImpl implements AppState {
   #workerAvailable = $state(true);
   #lastError = $state.raw<WorkerError | null>(null);
   #readOnly = $state(false);
+  #storageAvailable = $state(true);
 
   #currentDecisionPoint: DecisionPoint | null = null;
   #outgoingLiveDraft: Omit<HistoryEntry, 'id'> | null = null;
@@ -196,6 +201,7 @@ class AppStateImpl implements AppState {
     initialRecord: LiveRecord;
     settings: Settings;
     readOnly: boolean;
+    storageAvailable: boolean;
   }) {
     this.#storage = init.storage;
     this.#workerClient = init.workerClient;
@@ -203,6 +209,7 @@ class AppStateImpl implements AppState {
     this.#drawSeed = init.drawSeed;
     this.#settings = init.settings;
     this.#readOnly = init.readOnly;
+    this.#storageAvailable = init.storageAvailable;
 
     this.#loadRecord(init.initialRecord);
 
@@ -261,6 +268,10 @@ class AppStateImpl implements AppState {
   }
   get readOnly(): boolean {
     return this.#readOnly;
+  }
+
+  get storageAvailable(): boolean {
+    return this.#storageAvailable;
   }
 
   #runSourceState(): BattleState {
@@ -652,6 +663,12 @@ class AppStateImpl implements AppState {
 export interface AppStateOptions {
   /** Overridable for tests; defaults to a freshly opened `andor` database. */
   storage?: AndorStorage;
+  /** Skip IndexedDB entirely and run on `createMemoryStorage()` (spec §14.10, §13.9). The render
+   *  harness asks for this: booting *through* the 3 s timeout leaves a wide window in which a
+   *  screenshot can catch the app before it has mounted, which is how a wax button came back
+   *  measured against the parchment behind it. Reported as unavailable storage, because that is
+   *  what it is — the session genuinely will not persist. */
+  inMemoryStorage?: boolean;
   /** Overridable for tests; defaults to a freshly spawned worker client. */
   workerClient?: WorkerClient;
   /** Overridable for tests, so a fresh install's first battle is deterministic. */
@@ -664,8 +681,62 @@ export interface AppStateOptions {
 /** Wires up spec §10's composition root: opens (or reuses) storage, spawns (or reuses) the
  *  worker client, loads the live document — bootstrapping a fresh one on a first-ever open — and
  *  returns the one reactive object every future UI component reads from. */
+/**
+ * `openStorage()`, but bounded (spec §14.10). Firefox's private windows *throw* from
+ * `indexedDB.open`, and `createAppState` is awaited before the app renders anything, so without a
+ * bound that is a permanent "Wird geladen ..." rather than a degraded app.
+ *
+ * The second case this was written for — headless Chromium under `--virtual-time-budget`, the
+ * render harness — is not a browser refusing IndexedDB, and an earlier comment here said so
+ * wrongly. IDB opens fine there over http. The virtual clock simply fast-forwards once the main
+ * thread idles, so the open gets no real time to settle in, and the timeout fires. The harness
+ * passes `storage=memory` to skip the whole question.
+ *
+ * A timeout races a real slow open on a real device, which is why it is generous: the cost of
+ * losing the race is a session that does not persist, and the cost of not having it is an app that
+ * never starts.
+ */
+async function openStorageOrMemory(): Promise<{ storage: AndorStorage; available: boolean }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const opened = await Promise.race([
+      openStorage(),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), STORAGE_OPEN_TIMEOUT_MS);
+      }),
+    ]);
+    if (opened === null) {
+      // Warned, not swallowed: "storage is unavailable" is a conclusion, and the two ways of
+      // reaching it are different bugs. A timeout means the open never settled; the catch below
+      // means it refused outright, which is Firefox's private window. Without this the UI notice
+      // is the only evidence, and it cannot tell you which.
+      console.warn(
+        `storage: indexedDB.open did not settle within ${STORAGE_OPEN_TIMEOUT_MS}ms — ` +
+          'running in memory, nothing will be saved',
+      );
+      return { storage: createMemoryStorage(), available: false };
+    }
+    return { storage: opened, available: true };
+  } catch (error) {
+    console.warn(
+      'storage: indexedDB refused to open — running in memory, nothing will be saved',
+      error,
+    );
+    return { storage: createMemoryStorage(), available: false };
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 export async function createAppState(options: AppStateOptions = {}): Promise<AppState> {
-  const storage = options.storage ?? (await openStorage());
+  // An injected storage is a caller who has already decided (the tests): it is available by
+  // definition, and nothing here should race it.
+  const opened = options.inMemoryStorage
+    ? { storage: createMemoryStorage(), available: false }
+    : options.storage === undefined
+      ? await openStorageOrMemory()
+      : { storage: options.storage, available: true };
+  const storage = opened.storage;
   const workerClient = options.workerClient ?? createWorkerClient();
   const now = options.now ?? (() => Date.now());
   const random = options.random ?? Math.random;
@@ -698,5 +769,6 @@ export async function createAppState(options: AppStateOptions = {}): Promise<App
     initialRecord,
     settings,
     readOnly: loadedLive?.readOnly ?? false,
+    storageAvailable: opened.available,
   });
 }

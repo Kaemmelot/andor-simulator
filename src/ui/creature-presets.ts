@@ -14,6 +14,7 @@ import {
   type Difficulty,
   type HeroState,
 } from '../engine';
+import { m } from '../i18n';
 
 export type PlayerCountValue = 2 | 3 | 4;
 
@@ -57,4 +58,27 @@ export function applyCreaturePreset(
     dragonCards: [],
     dragonCardsPinned: false,
   };
+}
+
+const PRESET_LABEL: Record<CreaturePreset, () => string> = {
+  gor: m.creature_preset_gor,
+  skral: m.creature_preset_skral,
+  wardrak: m.creature_preset_wardrak,
+  troll: m.creature_preset_troll,
+  towerSkral: m.creature_preset_towerSkral,
+  dragon: m.creature_preset_dragon,
+};
+
+/** The preset's own translated name (spec §4.2: `presetKind` survives as a *label*). */
+export function creaturePresetLabel(preset: CreaturePreset): string {
+  return PRESET_LABEL[preset]();
+}
+
+/** What to call this creature on screen: the custom name if one was typed, else the preset's
+ *  translated name, else *Custom* — the creature card's `<select>` and the Creature chip on the
+ *  selector row must not disagree about that, so both read it from here. */
+export function creatureDisplayName(creature: CreatureState): string {
+  if (creature.name !== null && creature.name !== '') return creature.name;
+  if (creature.presetKind !== null) return creaturePresetLabel(creature.presetKind);
+  return m.creature_preset_custom();
 }

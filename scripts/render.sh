@@ -34,7 +34,10 @@ done
 
 echo
 echo "== serving dist/ on :$PORT =="
-python3 -m http.server "$PORT" --directory dist >"$OUT/server.log" 2>&1 &
+# scripts/serve.py, not `python3 -m http.server`: same static serving plus the `/__wait`
+# endpoint the rail combos need, and threaded so a sleeping request cannot stall the worker chunk
+# loading on another connection.
+python3 scripts/serve.py "$PORT" dist >"$OUT/server.log" 2>&1 &
 SERVER_PID=$!
 trap 'kill "$SERVER_PID" 2>/dev/null; rm -rf "$PROFILE_DIR" "$CACHE_DIR"' EXIT
 BASE="http://127.0.0.1:$PORT"
@@ -98,7 +101,7 @@ contrast_nodes() { # name, width, height, query -> writes $OUT/$1.contrast.log A
       --virtual-time-budget=10000 --window-size="$2,$3" \
       --dump-dom "$url" \
       >"$OUT/$1.contrast.log" 2>>"$OUT/chromium.log"
-    grep -q 'contrast-result\|contrast-error' "$OUT/$1.contrast.log" && break
+    grep -q '<pre id="contrast-result">\|<pre id="contrast-error">' "$OUT/$1.contrast.log" && break
   done
   chromium "${CHROMIUM_FLAGS[@]}" --hide-scrollbars --force-device-scale-factor=1 \
     --virtual-time-budget=10000 --window-size="$2,$3" \
@@ -110,22 +113,22 @@ echo "== warming up chromium (first launch is the slow one) =="
 # Hits the exact iframe-nested path the contrast pass depends on, not just a bare page — the
 # nested navigation is what was still racing the virtual clock on the very first invocation.
 chromium "${CHROMIUM_FLAGS[@]}" --virtual-time-budget=10000 \
-  --dump-dom "$BASE/contrast-harness.html?w=390&h=900&theme=parchment&size=16" \
+  --dump-dom "$BASE/contrast-harness.html?w=390&h=900&theme=parchment&size=16&storage=memory" \
   >/dev/null 2>>"$OUT/chromium.log"
 
 echo
 echo "== screenshots + contrast pass =="
 COMBOS=(
-  "parchment-16 390 900 theme=parchment&size=16"
-  "parchment-18 390 900 theme=parchment&size=18"
-  "parchment-21 390 900 theme=parchment&size=21"
-  "parchment-24 390 900 theme=parchment&size=24"
-  "leather-16   390 900 theme=leather&size=16"
-  "leather-18   390 900 theme=leather&size=18"
-  "leather-21   390 900 theme=leather&size=21"
-  "leather-24   390 900 theme=leather&size=24"
-  "parchment-1440 1440 900 theme=parchment&size=16"
-  "leather-1440   1440 900 theme=leather&size=16"
+  "parchment-16 390 900 theme=parchment&size=16&storage=memory"
+  "parchment-18 390 900 theme=parchment&size=18&storage=memory"
+  "parchment-21 390 900 theme=parchment&size=21&storage=memory"
+  "parchment-24 390 900 theme=parchment&size=24&storage=memory"
+  "leather-16   390 900 theme=leather&size=16&storage=memory"
+  "leather-18   390 900 theme=leather&size=18&storage=memory"
+  "leather-21   390 900 theme=leather&size=21&storage=memory"
+  "leather-24   390 900 theme=leather&size=24&storage=memory"
+  "parchment-1440 1440 900 theme=parchment&size=16&storage=memory"
+  "leather-1440   1440 900 theme=leather&size=16&storage=memory"
 )
 for combo in "${COMBOS[@]}"; do
   read -r name w h query <<<"$combo"
@@ -134,6 +137,106 @@ for combo in "${COMBOS[@]}"; do
   node scripts/contrast.mjs "$name" "$OUT/$name.contrast.log" "$OUT/$name.contrast.png" "$w" "$h" ||
     RUN_FAILED=1
 done
+
+echo
+echo '== screenshots with a panel open (?panel=… — the app starts with all of them closed) =='
+# These carry the full contrast pass, not just a screenshot. The combos above cannot stand in for
+# them: with every panel closed, the densest markup in the app never renders at all, and several
+# tokens are reachable only here — the herb chip's holder line (ink-soft inside a dimmed chip),
+# the use pips in wax, the dashed border of an item that is carried but inert, and the willpower
+# strip's unselectable 0 in ink-faint. Wax and ink-faint are both tokens §13.8 had to re-tune for
+# the leather palette, so each panel is shot in *both* palettes; a token that fails only on
+# leather is exactly the failure this pass exists to catch.
+# Tall on purpose. At 1000 px the hero panel was cut off two lines above its item row — the
+# densest, most easily-broken markup in the app, and the whole reason these combos exist — and
+# every node past the cut is a node the contrast pass reports as "below the fold" rather than
+# scoring. The frame is a screenshot, not a phone: making it tall costs nothing and buys both.
+PANEL_COMBOS=(
+  "hero-parchment-1440   1440 2000 theme=parchment&size=16&panel=hero:warrior&storage=memory"
+  "hero-leather-1440     1440 2000 theme=leather&size=16&panel=hero:warrior&storage=memory"
+  "hero-parchment-390-24  390 3200 theme=parchment&size=24&panel=hero:warrior&storage=memory"
+  "hero-leather-390-24    390 3200 theme=leather&size=24&panel=hero:warrior&storage=memory"
+  "creature-parchment-1440 1440 1600 theme=parchment&size=16&panel=creature&storage=memory"
+  "creature-leather-1440   1440 1600 theme=leather&size=16&panel=creature&storage=memory"
+)
+for combo in "${PANEL_COMBOS[@]}"; do
+  read -r name w h query <<<"$combo"
+  screenshot "$name" "$w" "$h" "$query"
+  contrast_nodes "$name" "$w" "$h" "$query"
+  node scripts/contrast.mjs "$name" "$OUT/$name.contrast.log" "$OUT/$name.contrast.png" "$w" "$h" ||
+    RUN_FAILED=1
+done
+
+echo
+echo '== the rail, with numbers in it (?run=… — tier 1/2/3 exist only after a run) =='
+# The rail is the app (spec §8: "win chance is the app; everything else is supporting detail") and
+# until now it was the one surface the harness never photographed: with no run, tier 1 reads "run
+# to see the odds" and the bars, the per-hero table and the histogram do not exist in the DOM at
+# all. 2 000 fights, not the user's 10 000 — enough for real Wilson intervals, fast enough that
+# the worker finishes well inside the virtual-time budget.
+RUN_COMBOS=(
+  "rail-parchment-1440  1440 1400 theme=parchment&size=16&run=2000&storage=memory"
+  "rail-leather-1440    1440 1400 theme=leather&size=16&run=2000&storage=memory"
+  "rail-parchment-390-24 390 2400 theme=parchment&size=24&run=2000&storage=memory"
+  "rail-leather-390-24   390 2400 theme=leather&size=24&run=2000&storage=memory"
+)
+# These go through the contrast harness for their *pixels* too, rather than `screenshot()`: only
+# the harness page holds the virtual clock (see its `holdTheClock`), so a direct screenshot of
+# index.html would catch the rail mid-run no matter how long the budget is. `$name.contrast.png`
+# is a screenshot of the app in a pinned iframe — the same pixels, taken by a page that waits.
+for combo in "${RUN_COMBOS[@]}"; do
+  read -r name w h query <<<"$combo"
+  contrast_nodes "$name" "$w" "$h" "$query"
+  if node scripts/contrast.mjs "$name" "$OUT/$name.contrast.log" "$OUT/$name.contrast.png" "$w" "$h"; then
+    cp "$OUT/$name.contrast.png" "$OUT/$name.png"
+    echo "  $name.png  (${w}x${h})"
+  else
+    RUN_FAILED=1
+  fi
+done
+
+echo
+echo "== did the app actually render? =="
+# The screenshots above prove the *page* was fetched, not that the app got past its loading
+# paragraph — and for three tickets it did not: `createAppState` awaits IndexedDB, and under
+# --virtual-time-budget the page's clock fast-forwards past the open before it can settle (IDB
+# itself works fine here — see scripts/idb-probe.html), so every shot was of
+# "Wird geladen ...". The app now falls back to an in-memory store (spec §14.10), and this is the
+# check that keeps that regression from ever being silent again: a harness that cannot prove it
+# measured the app must fail, not report clean.
+chromium "${CHROMIUM_FLAGS[@]}" --virtual-time-budget=6000 \
+  --dump-dom "$BASE/index.html?theme=parchment&size=16&panel=hero:warrior&storage=memory" \
+  >"$OUT/rendered.html" 2>>"$OUT/chromium.log"
+if grep -q 'class="p-6"' "$OUT/rendered.html"; then # the loading paragraph, and nothing else
+  echo ">>> the app is still on its loading paragraph — every screenshot above is of that, not"
+  echo ">>> of the app. See scripts/idb-probe.html."
+  RUN_FAILED=1
+elif ! grep -q 'data-app-ready="true"' "$OUT/rendered.html"; then
+  echo ">>> the app never set data-app-ready — it did not mount. See $OUT/rendered.html."
+  RUN_FAILED=1
+else
+  echo "  the app mounted (data-app-ready is set)"
+fi
+
+# The `run=` combos above are only worth their runtime if the numbers really arrived; the contrast
+# harness refuses to measure without `data-run-complete`, and this says so in the run's own log
+# rather than leaving it implicit in a screenshot nobody opens.
+# Through the harness page, for the same reason the screenshots are: a direct load of index.html
+# gets no clock hold and would always report failure here. `contrast-result` is only ever emitted
+# after both `data-app-ready` and `data-run-complete` were seen inside the iframe.
+chromium "${CHROMIUM_FLAGS[@]}" --virtual-time-budget=10000 \
+  --dump-dom "$BASE/contrast-harness.html?w=1440&h=1400&theme=parchment&size=16&run=2000&storage=memory" \
+  >"$OUT/rendered-run.html" 2>>"$OUT/chromium.log"
+# `<pre id="contrast-result">`, not the bare word: the harness page's own inline script *contains*
+# the string `contrast-result`, so a substring grep matches every dump it ever produces and this
+# check reported success while the rail was empty. An assertion that cannot fail is worse than no
+# assertion — it is the thing it was written to prevent, wearing its uniform.
+if grep -q '<pre id="contrast-result">' "$OUT/rendered-run.html"; then
+  echo "  a run finished and the rail has numbers in it"
+else
+  echo ">>> ?run=2000 never completed — the rail screenshots show an empty column."
+  RUN_FAILED=1
+fi
 
 echo
 echo "== runtime errors (if any) =="

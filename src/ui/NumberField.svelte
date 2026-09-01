@@ -99,9 +99,16 @@
       −
     </button>
     <span class="sizer" data-value={text === '' ? ' ' : text}>
+      <!-- `size="1"`, and it is load-bearing: a text input's *intrinsic* width comes from `size`,
+           which defaults to 20 characters, and a percentage `width` does not reduce an intrinsic
+           contribution. The ghost `::after` below was therefore never what sized the field —
+           every one of them was ~20ch wide, a `7` in a 200 px box, which is the opposite of
+           §13.3's "sizes to its content". With `size="1"` the ghost wins the grid column, as it
+           was always meant to. -->
       <input
         class="value"
         type="text"
+        size="1"
         inputmode="numeric"
         role="spinbutton"
         aria-labelledby={labelId}

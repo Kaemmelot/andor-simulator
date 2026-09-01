@@ -1,0 +1,113 @@
+<!doctype html>
+<!--
+  Third throwaway diagnostic (see idb-probe.html, worker-probe.html, virtualtime-probe.html).
+
+  worker-probe.html answered "does a worker reply at all?" (yes) and "does a timer inside a worker
+  fire?" (yes, immediately). Neither is the question the simulation worker actually poses. Its fight
+  loop is a *chain* of yields — 64 fights, `await setTimeout(0)`, repeat — and under the harness it
+  stops dead after 7 of them (448 fights) no matter whether the page buys 4 or 30 real seconds by
+  holding a request open. This asks the narrow question that explains that: how many awaited yields
+  does a worker get, and on whose clock is it counting?
+
+  Every message carries both clocks. If the worker's `Date.now()` tracks the page's fast-forwarded
+  clock, the worker is on virtual time and a paused clock starves it; if it tracks the wall, it is on
+  real time and something else is stopping the chain.
+
+    ?hold=6000        hold the virtual clock open with a pending request for N ms (0 = no hold)
+    ?batch=400000     iterations of busy work between yields (the fights-per-batch equivalent)
+    ?yield=message    yield via MessageChannel instead of setTimeout(0)
+
+  Run it through scripts/probe.sh, which serves this directory (the /__wait route lives there).
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Worker loop probe</title>
+  </head>
+  <body>
+    <pre id="out">nothing ran</pre>
+    <script>
+      const params = new URLSearchParams(location.search);
+      const holdMs = params.has('hold') ? Number(params.get('hold')) : 6000;
+      const batch = Number(params.get('batch')) || 400000;
+
+      const lines = [];
+      const out = document.getElementById('out');
+      const pageStart = Date.now();
+      const put = (line) => {
+        lines.push(`page ${String(Date.now() - pageStart).padStart(6)}ms  ${line}`);
+        out.textContent = lines.join('\n');
+      };
+
+      put(`start (hold=${holdMs}ms, busy iterations per batch=${batch})`);
+
+      // The same shape as runFights: synchronous work, then an awaited setTimeout(0), forever.
+      // It reports every yield with the worker's own two clocks so the page can compare them.
+      const source = `
+        // Two ways to yield to the worker's own event loop, so a queued 'cancel' can land between
+        // batches. Both are tasks (not microtasks), so both preserve that ordering; they differ in
+        // whether a *timer* has to fire, and therefore in whether the virtual clock has to advance.
+        const viaTimeout = () => new Promise((r) => setTimeout(r, 0));
+        const channel = new MessageChannel();
+        const viaMessage = () =>
+          new Promise((r) => {
+            channel.port1.onmessage = () => r();
+            channel.port2.postMessage(0);
+          });
+        self.onmessage = async (e) => {
+          const tick = e.data.yieldWith === 'message' ? viaMessage : viaTimeout;
+          const batch = e.data.batch;
+          const startDate = Date.now();
+          const startPerf = performance.now();
+          for (let n = 1; n <= 200; n += 1) {
+            let acc = 0;
+            for (let i = 0; i < batch; i += 1) acc += i;
+            await tick();
+            self.postMessage({
+              yields: n,
+              acc,
+              date: Date.now() - startDate,
+              perf: Math.round(performance.now() - startPerf),
+            });
+          }
+          self.postMessage({ finished: true });
+        };
+      `;
+
+      const worker = new Worker(
+        URL.createObjectURL(new Blob([source], { type: 'text/javascript' })),
+      );
+      let last = null;
+      worker.onmessage = (event) => {
+        const m = event.data;
+        if (m.finished) {
+          put('worker finished all 200 yields');
+          return;
+        }
+        last = m;
+        // Only the interesting ones, or 200 lines drown the signal.
+        if (m.yields <= 3 || m.yields % 25 === 0) {
+          put(
+            `worker yield ${m.yields}: worker Date.now +${m.date}ms, performance.now +${m.perf}ms`,
+          );
+        }
+      };
+      worker.onerror = (event) => put('worker error: ' + event.message);
+      worker.postMessage({ batch, yieldWith: params.get('yield') || 'timeout' });
+      put('posted to worker');
+
+      if (holdMs > 0) {
+        put('holding the clock ...');
+        fetch('__wait?ms=' + holdMs)
+          .catch(() => {})
+          .then(() => {
+            put('hold released — the last yield seen was ' + (last ? last.yields : 'none'));
+          });
+      }
+
+      // A page-side control on the *virtual* clock, for comparison with the worker's numbers.
+      setTimeout(() => put('page timer 1000ms fired'), 1000);
+      setTimeout(() => put('page timer 9000ms fired'), 9000);
+    </script>
+  </body>
+</html>

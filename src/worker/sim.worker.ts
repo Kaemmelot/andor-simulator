@@ -48,8 +48,34 @@ function takeCancelReason(runId: number): CancelReason | null {
   return null;
 }
 
+// Yields to *this* worker's task queue between batches, so a queued `cancel` (or a superseding
+// `run`) gets processed. A task, not a microtask: a microtask checkpoint runs before the event loop
+// ever looks at `self.onmessage`, so cancellation would never land within a batch (spec §11.4).
+//
+// A MessagePort message, not `setTimeout(resolve, 0)`. Two reasons, one real and one about tools:
+//
+//   - A chain of nested timers is clamped: past nesting level 5 the HTML spec floors every
+//     `setTimeout(…, 0)` at 4 ms, so the fight loop paid 4 ms of pure idle per `CANCEL_CHECK_FIGHTS`
+//     fights — about 6 seconds across the §12.2 ceiling of 100 000 fights, spent doing nothing.
+//     Posting to a port is a task with no timer and no clamp.
+//   - Under `--virtual-time-budget` (the render harness, spec §13.9) a worker shares the page's
+//     virtual clock, and a timer fires only when that clock advances. Measured with
+//     scripts/worker-loop-probe.html: with the harness holding the clock, the timer version
+//     completed 3 yields while this version completed all 200. The rail could not be photographed
+//     with numbers in it at all until this changed.
+//
+// The channel is module-level: one port pair for the worker's lifetime, rather than a new one per
+// batch.
+const yieldChannel = typeof MessageChannel === 'undefined' ? null : new MessageChannel();
+
 function yieldToEventLoop(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
+  // No MessageChannel means a non-browser host (the headless Node path of spec §11); a timer is
+  // the correct fallback there, where neither the clamp nor virtual time is in play.
+  if (yieldChannel === null) return new Promise((resolve) => setTimeout(resolve, 0));
+  return new Promise((resolve) => {
+    yieldChannel.port1.onmessage = () => resolve();
+    yieldChannel.port2.postMessage(0);
+  });
 }
 
 /**

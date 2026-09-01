@@ -124,7 +124,12 @@
   --color-ink-faint: #ab9a7b;
   --color-rule: #6a553a;
   --color-rule-strong: #9c8154;
-  --color-wax: #e07253;
+  /* Measured, not chosen (spec §13.10's "the token yields, never the language"): #e07253 came
+     back at 4.42-4.48:1 against the panel over its noise overlay — under 4.5:1 by a hair, and it
+     is body text (the storage notice, every validation message). Lightened until the harness put
+     it at 5.07-5.14:1. It reads *louder* as a background too (the pressed tab is dark parchment
+     ink on wax: 5.47 -> 6.27:1), so nothing traded away for it. */
+  --color-wax: #e8805f;
   --color-wax-soft: #ef9a7c;
   --color-gold: #e0b45e;
   --color-moss: #9ec281;

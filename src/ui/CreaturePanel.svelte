@@ -7,7 +7,11 @@
     type SetupInputs,
   } from '../engine';
   import { m } from '../i18n';
-  import { applyCreaturePreset, effectivePlayerCount } from './creature-presets';
+  import {
+    applyCreaturePreset,
+    creaturePresetLabel,
+    effectivePlayerCount,
+  } from './creature-presets';
   import { fieldIssue, issueText } from './issue-text';
   import HelpButton from './HelpButton.svelte';
   import NumberField from './NumberField.svelte';
@@ -40,14 +44,6 @@
     'towerSkral',
     'dragon',
   ];
-  const presetLabel: Record<CreaturePreset, () => string> = {
-    gor: m.creature_preset_gor,
-    skral: m.creature_preset_skral,
-    wardrak: m.creature_preset_wardrak,
-    troll: m.creature_preset_troll,
-    towerSkral: m.creature_preset_towerSkral,
-    dragon: m.creature_preset_dragon,
-  };
 
   function issueForField(field: string): Issue | undefined {
     return fieldIssue(issues, { kind: 'creature', field });
@@ -87,7 +83,7 @@
     >
       <option value="custom">{m.creature_preset_custom()}</option>
       {#each PRESETS as preset (preset)}
-        <option value={preset}>{presetLabel[preset]()}</option>
+        <option value={preset}>{creaturePresetLabel(preset)}</option>
       {/each}
     </select>
   </div>

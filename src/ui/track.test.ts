@@ -17,6 +17,17 @@ describe('trackRows', () => {
     ]);
   });
 
+  // The shipped willpower track (spec §13.2 as amended): the printed 0 is what makes the rows
+  // break 7/7/7 *and* line up with the die-count bands at 6 and 13. `Track` refuses the 0 through
+  // `minSelectable`; `trackRows` only lays it out.
+  it('breaks willpower 0–20 into three rows of seven', () => {
+    expect(trackRows(0, 20, 7)).toEqual([
+      [0, 1, 2, 3, 4, 5, 6],
+      [7, 8, 9, 10, 11, 12, 13],
+      [14, 15, 16, 17, 18, 19, 20],
+    ]);
+  });
+
   it('breaks strength 1–14 into 7/7 rows', () => {
     expect(trackRows(1, 14, 7)).toEqual([
       [1, 2, 3, 4, 5, 6, 7],

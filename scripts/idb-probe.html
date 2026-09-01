@@ -1,0 +1,56 @@
+<!doctype html>
+<!--
+  A throwaway diagnostic (spec §13.9): does IndexedDB resolve at all under the exact chromium
+  flags the render harness uses? The app awaits `openStorage()` before it renders anything, and
+  every harness screenshot since ticket 13 has captured the "Wird geladen ..." paragraph instead
+  of the app — so either IDB never calls back under `--virtual-time-budget`, or the hang is
+  somewhere else and this page will come back clean.
+
+  ANSWER: it comes back clean. `onupgradeneeded` and `onsuccess` both fire. An earlier run of this
+  probe said otherwise, and the app and the spec repeated that for a while — but that run was over
+  `file://`, where IndexedDB is refused for opaque origins, so it measured the URL scheme and not
+  the flags. **Serve it over http** (scripts/probe.sh does) or it proves nothing.
+
+  What is really going on is a clock, not a store: `--virtual-time-budget` fast-forwards the page
+  the instant the main thread idles, so real-time async work gets no real time. Same mechanism
+  starves the simulation worker — see worker-loop-probe.html.
+
+  Run it with the harness's own flags, over http:
+
+    bash scripts/probe.sh
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>IndexedDB probe</title>
+  </head>
+  <body>
+    <pre id="out">nothing ran</pre>
+    <script>
+      const lines = [];
+      const out = document.getElementById('out');
+      const put = (line) => {
+        lines.push(line);
+        out.textContent = lines.join('\n');
+      };
+
+      put('indexedDB is ' + typeof indexedDB);
+      // A timer and a microtask, as controls: if these fire and the IDB events do not, virtual
+      // time is advancing the page while IndexedDB's callbacks are starved — which is exactly the
+      // failure that would hang `openStorage()`.
+      Promise.resolve().then(() => put('microtask fired'));
+      setTimeout(() => put('timer 500ms fired'), 500);
+      setTimeout(() => put('timer 3000ms fired'), 3000);
+
+      try {
+        const request = indexedDB.open('andor-probe', 1);
+        request.onupgradeneeded = () => put('IDB onupgradeneeded');
+        request.onsuccess = () => put('IDB onsuccess');
+        request.onerror = () => put('IDB onerror: ' + request.error);
+        request.onblocked = () => put('IDB onblocked');
+      } catch (error) {
+        put('IDB open threw: ' + error);
+      }
+    </script>
+  </body>
+</html>

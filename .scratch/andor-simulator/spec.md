@@ -959,10 +959,17 @@ worker; i18n stays main-thread.
 
 - **Tier 1: win chance alone**, at display size, with its `±`. The single actionable number.
 - **Tier 2**, one quiet row: the outcome shares and mean rounds.
+- **Tier 2 renders as bars**, not as a row of figures: one bar per share, the win chance in moss and
+  the other three in the neutral rule colour — `heroes defeated` and `withdrawal` are never summed
+  (§8.1), and the shared non-win colour is how the bars say "these are two different losses" without
+  merging them. Every bar prints its own percentage and interval beside it; colour is never the only
+  channel (§13.10).
 - **Tier 3**: the per-hero table (hero, knock-out chance, willpower left if not knocked out, strength
   loss), the item-loss chance where it applies, and the round histogram. The table is open by default
-  at ≥1000 px and collapsed on narrow screens; the histogram is collapsed by default everywhere and
-  shows **7 bins (1…6, `7+`) with a *Show all 20* toggle**.
+  at ≥1000 px and collapsed on narrow screens; the histogram is **open by default everywhere**
+  *(amended after ticket 14; it was previously collapsed everywhere — a shape nobody opens answers
+  nothing, and "three-round fight or eighteen-round grind" is a question the means cannot answer at
+  all)* and shows **7 bins (1…6, `7+`) with a *Show all 20* toggle** that stays off by default.
 - The **`aborted` warning**, when it fires, sits **above tier 1**.
 
 ### 8.7 The win-chance trace
@@ -1735,12 +1742,23 @@ Also unexposed: the floor, the ceiling, and the 95 % confidence level.
 ### 13.1 Layout — one thing at a time
 
 - **Two selector rows and exactly one open panel.** Row 1 is the four heroes; row 2 is
-  **Creature · Group · Settings**, styled identically. You never see a hero and the creature at once.
+  **Creature · Group · Settings**, styled identically — identically meaning *one component*: a chip of
+  **emoji over name over up to two hint lines** (`6/14`, `3 dice`; `Troll`, `strength 8`), the hero
+  chips additionally carrying their 1-based order number and dimming when the hero is not
+  participating. Each row is an equal-column grid, not a wrapping pill row: the hero row is
+  drag-reorderable, and only a fixed track keeps the other chips from resizing under the finger while
+  one of them is lifted out. You never see a hero and the creature at once.
   This replaced four simultaneous hero panels and a 2×2 card grid: both put the whole config surface on
   screen and both became a wall.
 - **Two breakpoint layouts, not three.** One centred column at every width; at **≥1000 px** the run rail
   becomes a permanent **left sidebar** and history a **third column**. With one panel open at a time
   there is nothing to restack, so the responsive system does far less work than charting expected.
+- **Both side columns are sized in `rem`, never in `px`, and each is its own scroll container.** The
+  text-size setting *is* `html { font-size }` (§13.8), so a column fixed in pixels keeps its width
+  while everything inside it grows — at 21/24 px a 280 px rail wrapped every label it had. `rem`
+  columns scale with the type instead. The rail is `max-height`-capped to the viewport with its own
+  `overflow-y`, on the same grounds §13.7 already gives history: a column that sits beside the page
+  cannot be read by scrolling the page.
 - **The rail** holds mode, the Run button, the win chance, and — unfolded — the outcome shares, the
   per-hero table and the histogram. Below 1000 px it is a sticky top bar whose detail is **folded by
   default**, with the fold arrow on the win block's bottom-right corner; at ≥1000 px nothing folds and the
@@ -1759,9 +1777,18 @@ Also unexposed: the floor, the ceiling, and the 95 % confidence level.
 removed as redundant. A `meter` readout plus a number field was tried and rejected — it turns the board's
 shape into decoration.
 
-- **Seven cells per row**, so the rows break after 7 and after 14 exactly like the printed board:
-  willpower 1–7 / 8–14 / 15–20, strength 1–7 / 8–14. A 20-cell strip is unusable under a thumb at 390 px;
+- **Seven cells per row**, so the rows break exactly like the printed board: willpower
+  **0–6 / 7–13 / 14–20**, strength 1–7 / 8–14. A 20-cell strip is unusable under a thumb at 390 px;
   a 10-per-row grid works but says nothing about the bands.
+- **The willpower strip starts at a printed 0 that cannot be selected.** *(Amended after ticket 14;
+  this document previously said 1–7 / 8–14 / 15–20.)* Two things fall out of the 0 and neither is
+  cosmetic: the strip becomes three rows of seven like the real board, and — the reason the change
+  is an improvement rather than a preference — **the row breaks then coincide with the die-count
+  bands** (1–6 / 7–13 / 14–20 per `GAME_RULES.md` §6). Under the old numbering every band colour cut
+  across the middle of a row, which is precisely the thing §13.2 says the widget's shape exists to
+  carry. The 0 cell is rendered dashed and out of the band colouring, refuses pointer and keyboard
+  input, and is excluded from `aria-valuemin`: a hero at 0 willpower is knocked out, which is an
+  outcome, never a configuration.
 - **No "already passed" treatment.** Only the current cell is marked.
 - Band colours (green / parchment / red) plus a written key (`1–7: 2 dice  8–14: 3  15–20: 4`) carry the
   die-count breakpoints.
@@ -1797,8 +1824,17 @@ Strength renders **above** willpower; hours / overtime / retreat sit above both.
 used to hide — the inert-helm warning, "this herb is locked", "rolls one large black die instead of 3",
 and `play`'s rules remarks.
 
+**Every item is one bordered chip, and pressing the chip is what changes what is carried.** The
+border *is* the "this hero has it" indicator, so nothing needs a legend to say so; not carried is
+dimmed. The two depletables **cycle 0 → 1 → 2 → 0** on press — one gesture reaches every state
+including *not carried at all*, which two separately clickable dots did not. **The lock is a separate
+button inside the chip and changes only the lock**; the two gestures are never each other. A carried
+item that is inert for its bearer (the archer's helm, §6) is dashed rather than dimmed — a warning,
+not a ban.
+
 **The three herb tokens are assigned from any hero's panel**, each chip naming the hero who holds it
-otherwise. Holding two is representable, with a note that only one may be eaten per round. **Item locks
+otherwise, and **pressing a token this hero holds puts it back down** — a token given to the wrong
+hero must be removable, not merely movable. Holding two is representable, with a note that only one may be eaten per round. **Item locks
 sit beside each depletable item**, not behind a disclosure — a lock beside the item needs no legend; a
 global one behind a disclosure is a mode you forget you set.
 
@@ -1877,12 +1913,46 @@ Claude Code runs here as a **strictly-confined snap**: the host's `node` and `ch
 `/var/lib/snapd/hostfs` but cannot be executed from a session. **Any session that touches UI must ask the
 user to run the render harness rather than handing over unrendered markup.**
 [`prototype/ui-layout/render.sh`](prototype/ui-layout/render.sh) is the working example — node syntax
-check, eleven headless Chromium screenshots into `shots/`, and a console-error grep. The first render of
+check, eleven headless Chromium screenshots into `shots/`, and a console-error grep. The app starts
+with every panel closed and the harness cannot click, so `index.html` also reads a **`panel=` query
+parameter** (`panel=hero:warrior`, `panel=creature`, …) alongside `theme=` and `size=`, purely so a
+config card can be screenshotted at all, and a **`run=<fights>`** parameter that starts one manual
+run — §8.6's three tiers exist only after a run finishes, so without it the rail, which §8 calls the
+app, is the one surface the harness never measures.
+
+*(Amended after ticket 14.)* **Under `--virtual-time-budget`, the worker shares the page's clock.**
+This is the one platform fact the `run=` combos turn on, and it cost a day to find. The budget
+fast-forwards the page the instant the main thread idles, so real-time async work — IndexedDB, and a
+simulation worker alike — gets no real time to finish in. Two consequences, and the harness needs
+both:
+
+- **A pending request pauses the virtual clock**, so the harness holds one open (`/__wait?ms=N` in
+  `scripts/serve.py`) to buy the worker real seconds. Measured: 2 000 fights need between 2 000 and
+  2 500 ms; the harness holds 6 000.
+- **A timer inside the worker is on that same virtual clock**, so holding it freezes the worker too.
+  A fight loop yielding via `setTimeout(0)` stopped dead at 448 fights whether the harness bought 4
+  seconds or 30. The worker yields through a **MessagePort** instead (§11.4), which is a task with no
+  timer, and which is also the right answer away from the harness: nested `setTimeout(0)` is clamped
+  to 4 ms past nesting level 5, costing ~6 s of pure idle across §12.2's 100 000-fight ceiling.
+
+`scripts/worker-loop-probe.html` measures the two yield mechanisms against each other, and
+`scripts/rail-probe.sh` runs a single rail combo in seconds instead of the full sixteen.
+
+**Every harness wait is on an event the app publishes, never on a delay.** `data-app-ready` marks the
+composition root resolved; `data-run-complete` marks a run finished *with* an aggregate. Both are
+required before the contrast pass will measure, and a missing one is an **error**, not a clean sheet
+— a rail photographed mid-run scores a column that is not there yet. The first render of
 the layout prototype found five defects and a `SyntaxError` that static checking had passed.
 
 **The harness also runs the contrast pass** (§13.10). It is already driving Chromium over both palettes;
 computing the ratio for every text node costs almost nothing, and it is what turns §13.10's contrast rule
 from a promise into a number.
+
+**Every combination is shot in both palettes, panels included.** With all panels closed the densest
+markup in the app never renders, so several tokens are unreachable — the herb chip's holder line, the
+use pips in wax, an inert item's dashed border, the willpower strip's unselectable 0 in ink-faint.
+Wax and ink-faint are both tokens the leather palette re-tunes, so a parchment-only panel shot
+measures the half that was never in doubt.
 
 ### 13.10 Accessibility
 
@@ -1944,7 +2014,11 @@ is darkened and ground lightened until body text clears **4.5:1** and large text
 **3:1** against their real backdrop — noise overlay included, which means **the `feTurbulence` opacity is
 capped by the measurement and not by taste**, since texture over text is precisely where this idiom
 fails. §13.8 already set the precedent by lightening wax red for the dark palette. The single carve-out is
-genuinely non-informational pixels (decorative rules, the texture itself away from text, disabled states).
+genuinely non-informational pixels (decorative rules, the texture itself away from text, disabled states,
+and **colour emoji**, which paint their own rect so that the "background" behind one is the glyph and the
+`color` scored against it was never drawn — safe only because §13.4 requires emoji **+ name, never emoji
+alone**, so no emoji in this app is ever the sole carrier of anything; the harness's test for it is narrow
+by design and leaves `●○`, `▴▾`, `±` and `×` scored).
 A third "high contrast" palette is **refused**: a third hand-authored theme to keep in sync, and if
 parchment cannot be made legible then parchment is the wrong language and an escape hatch does not fix
 that. **Colour is never the only channel** — the track's green/parchment/red bands already carry the
@@ -2148,6 +2222,38 @@ seconds.
 
 **Net effect: a reload restores the fight, the mode and the numbers; it does not restore which drawer was
 open.**
+
+### 14.10 When there is no storage
+
+*(Added after ticket 14; the diagnosis corrected after it was measured properly.)*
+**`openStorage()` is bounded, and the app boots without it.** `createAppState` is awaited before a
+single pixel renders, so an `indexedDB.open` that throws or — worse — never calls back is not a
+degraded app, it is a permanent loading message.
+
+The real case is **Firefox's private windows, which throw from `indexedDB.open`**. The case that
+*prompted* this — the render harness (§13.9) screenshotting *"Wird geladen ..."* for three tickets —
+turned out to be a harness artefact rather than a browser one, and the first explanation of it was
+wrong. IndexedDB is **not** blocked in headless Chromium; an early probe that said so had been run
+over `file://`, where IDB is refused for opaque origins, and proved nothing. Over http it opens
+fine. What actually starves it is `--virtual-time-budget`: **the page's clock fast-forwards the
+moment the main thread idles, and real-time async work — IndexedDB and the simulation worker alike —
+gets no real time to complete in.** One mechanism, two symptoms.
+
+The bound stays regardless, because Firefox's throw is real and a browser without storage must get a
+degraded app rather than a permanent loading message.
+
+- The open races `STORAGE_OPEN_TIMEOUT_MS` (3 s, §3). On a throw or a timeout the session runs on
+  **`createMemoryStorage()` — a full `AndorStorage` that ships**, not a test double: every method
+  resolves, nothing rejects, and the whole thing dies with the tab.
+- The timeout is deliberately generous because losing the race costs a session's persistence while
+  omitting the bound costs the whole app. **The fallback is one-way** for the session: a connection
+  that arrives late is not adopted, because the live document has already been bootstrapped and
+  adopting it would mean deciding whose copy wins.
+- **`AppState.storageAvailable` is `false` and the UI says so**, in words, above the config surface.
+  A simulator that silently forgets the battle you just configured is worse than one that admits it
+  cannot remember.
+- **The harness asserts the app mounted** (`role="tablist"` present, the loading paragraph absent)
+  and fails the run otherwise. A harness that cannot prove it measured the app must not report clean.
 
 ---
 

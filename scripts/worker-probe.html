@@ -1,0 +1,92 @@
+<!doctype html>
+<!--
+  Second throwaway diagnostic (see idb-probe.html, spec §13.9). `?run=` starts a real run — the DOM
+  dump proves it, the Run button reads "Stopp" — but no result ever comes back inside the virtual
+  time budget, and the rail stays empty. The suspicion is that a Web Worker computes in *real* time
+  while `--virtual-time-budget` fast-forwards the main thread's clock the moment it goes idle, so
+  the budget is spent before the worker has done anything: the same shape of failure as IndexedDB,
+  one thread over.
+
+  This asks the narrow question and nothing else: under the harness's own flags, does a message
+  posted to a worker ever come back? The worker does no work at all, so a "no" cannot be blamed on
+  the simulation being slow.
+
+  Serve it (a Blob worker needs a real origin; file:// is opaque and Chromium refuses it):
+
+    python3 -m http.server 8935 --directory scripts &
+    chromium --headless=new --disable-gpu --user-data-dir="$(mktemp -d)" \
+      --virtual-time-budget=10000 --dump-dom http://127.0.0.1:8935/worker-probe.html \
+      | sed -n '/<pre/,/<\/pre>/p'
+    kill %1
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Worker probe</title>
+  </head>
+  <body>
+    <pre id="out">nothing ran</pre>
+    <script>
+      const lines = [];
+      const out = document.getElementById('out');
+      const startedAt = Date.now();
+      const put = (line) => {
+        lines.push(`${String(Date.now() - startedAt).padStart(6)}ms  ${line}`);
+        out.textContent = lines.join('\n');
+      };
+
+      put('start');
+      // Controls, exactly as in idb-probe: these prove the page is alive and that the *virtual*
+      // clock is advancing, so a missing worker reply is a worker fact and not a dead page.
+      setTimeout(() => put('timer 1000ms fired'), 1000);
+      setTimeout(() => put('timer 5000ms fired'), 5000);
+
+      function spawn(label, source) {
+        try {
+          const worker = new Worker(
+            URL.createObjectURL(new Blob([source], { type: 'text/javascript' })),
+          );
+          worker.onmessage = (event) => put(label + ' replied: ' + event.data);
+          worker.onerror = (event) => put(label + ' error: ' + event.message);
+          worker.postMessage('ping');
+          put('posted to ' + label);
+        } catch (error) {
+          put(label + ' construction threw: ' + error);
+        }
+      }
+
+      // 1. Does a message posted to a worker come back at all?
+      spawn('echo', 'self.onmessage = (e) => self.postMessage("echo:" + e.data);');
+
+      // 2. Does a *timer inside the worker* ever fire? This is the question the simulation worker
+      //    actually depends on: its fight loop awaits `setTimeout(…, 0)` after every 64-fight batch
+      //    so a queued `cancel` can land, and it posts `progress`/`done` only after that await. If
+      //    virtual time advances the page's clock but not the worker's timer queue, the loop stalls
+      //    at the first yield — which looks from the outside exactly like "the worker is slow".
+      spawn(
+        'timer0',
+        'self.onmessage = () => setTimeout(() => self.postMessage("setTimeout(0) fired"), 0);',
+      );
+      spawn(
+        'timer100',
+        'self.onmessage = () => setTimeout(() => self.postMessage("setTimeout(100) fired"), 100);',
+      );
+
+      // 3. Same shape as the real loop: several awaited yields in a row, reporting how far it got.
+      spawn(
+        'loop',
+        'const tick = () => new Promise((r) => setTimeout(r, 0));' +
+          'self.onmessage = async () => {' +
+          '  for (let i = 0; i < 5; i += 1) { await tick(); self.postMessage("yield " + i); }' +
+          '};',
+      );
+
+      // 4. And the control: does a worker that never touches a timer keep making progress?
+      spawn(
+        'busy',
+        'self.onmessage = () => { let n = 0; for (let i = 0; i < 5e7; i += 1) n += i; ' +
+          'self.postMessage("busy loop finished: " + n); };',
+      );
+    </script>
+  </body>
+</html>

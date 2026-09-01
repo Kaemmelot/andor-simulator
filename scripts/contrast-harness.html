@@ -53,6 +53,7 @@
       forwarded.delete('target');
       forwarded.delete('w');
       forwarded.delete('h');
+      forwarded.delete('hold');
 
       const frameW = Number(params.get('w')) || 390;
       const frameH = Number(params.get('h')) || 900;
@@ -69,6 +70,86 @@
         document.body.appendChild(pre);
       }
 
+      // The app mounts asynchronously — `createAppState` awaits IndexedDB, and when the open does
+      // not settle in time (which is what --virtual-time-budget's fast-forwarded clock guarantees,
+      // IDB itself being fine here) it waits out its own timeout and boots on an in-memory store
+      // instead. Both are far later
+      // than `fonts.ready`, so waiting on fonts alone measured a page whose only text node was
+      // "Wird geladen ..." — and reported it as a clean contrast pass over one node. Wait for the
+      // app to say it is up, and make never coming up an *error* rather than a clean sheet.
+      // `run=` combos need a second wait on top of the first: the worker's numbers arrive well
+      // after the app itself is up, and a rail photographed before they land is an empty column
+      // that would score as a clean pass over nothing.
+      const waitsForRun = params.has('run');
+
+      function waitFor(doc, attribute, label) {
+        return new Promise((resolve, reject) => {
+          // Shorter than render.sh's virtual-time budget on purpose. A deadline *longer* than the
+          // budget can never be reached: the page is dumped mid-poll, no <pre> is emitted at all,
+          // and the run reports "did the harness page load?" instead of naming what was missing.
+          // The failure has to fit inside the window in which the page can still speak.
+          const deadline = 6000;
+          const startedAt = Date.now();
+          (function poll() {
+            if (doc.documentElement.dataset[attribute] === 'true') return resolve();
+            if (Date.now() - startedAt > deadline) {
+              // Say how far it got, not just that it did not arrive. "The run never completed" is
+              // a symptom shared by "the worker was never asked", "it is still going" and "it
+              // finished and the flag is broken", and the progress element tells those apart.
+              const bar = doc.querySelector('progress');
+              // `aside button` is the first *mode tab*, not the Run button — it reported "Chancen"
+              // (the odds tab) for a run that was well underway and sent a diagnosis chasing a run
+              // that had supposedly never started. The Run button is the one button in the rail
+              // that is not a tab.
+              const button = doc.querySelector('aside button:not([role="tab"])');
+              const rail = doc.querySelector('aside');
+              const detail =
+                (bar ? `progress ${bar.value}/${bar.max}` : 'no progress element') +
+                ', run button reads "' +
+                (button ? button.textContent.trim() : '?') +
+                '", app-ready=' +
+                doc.documentElement.dataset.appReady +
+                '\n--- the rail says ---\n' +
+                (rail ? rail.textContent.replace(/\s+/g, ' ').trim().slice(0, 600) : '(no rail)');
+              return reject(new Error('the app never set data-' + label + ' — ' + detail));
+            }
+            setTimeout(poll, 50);
+          })();
+        });
+      }
+
+      // Buying the worker real time. `--virtual-time-budget` fast-forwards the clock the instant
+      // the main thread idles, which is exactly what happens after the app posts to its simulation
+      // worker: the budget is spent in a few real milliseconds and the page is captured with a run
+      // that has completed zero fights. Measured (scripts/virtualtime-probe.html): a request that
+      // is *in flight* holds the virtual clock — a 1500 ms sleep on the server advanced the page's
+      // clock by 21 ms — so one slow request is real time in the bank for the worker to finish in.
+      // Nothing outside a `run=` combo pays for it.
+      //
+      // The hold is necessary but was never sufficient: the worker shares the page's virtual clock,
+      // so while the clock is held its *timers* are frozen too, and a fight loop that yielded via
+      // `setTimeout(0)` sat out the whole hold no matter how long it was (4 s and 30 s both stopped
+      // at 448 fights). The worker yields through a MessagePort now — see sim.worker.ts and
+      // scripts/worker-loop-probe.html, which measures the two against each other.
+      //
+      // 6000, measured rather than guessed (scripts/rail-probe.sh sweeps it): 2 000 fights need
+      // between 2 000 and 2 500 ms, and 4 000 fights still finish inside 4 000 ms — the cost is
+      // mostly fixed start-up, not per-fight. This is ~2.5x the crossover, so a slower machine does
+      // not turn the rail combos into a coin flip. `hold=` overrides it for the sweep.
+      const holdMs = params.has('hold') ? Number(params.get('hold')) : 6000;
+
+      function holdTheClock() {
+        if (!waitsForRun || holdMs <= 0) return Promise.resolve();
+        return fetch('__wait?ms=' + holdMs).catch(() => {});
+      }
+
+      function appReady(doc) {
+        const up = waitFor(doc, 'appReady', 'app-ready');
+        return waitsForRun
+          ? up.then(holdTheClock).then(() => waitFor(doc, 'runComplete', 'run-complete'))
+          : up;
+      }
+
       frame.addEventListener('load', () => {
         const doc = frame.contentDocument;
         const win = frame.contentWindow;
@@ -77,8 +158,10 @@
         // swap — no longer lines up with rects captured here. getBoundingClientRect() below forces
         // a synchronous layout against whatever styles are current, so waiting on fonts.ready is
         // enough; no extra frame or timeout needed.
-        const settled = doc.fonts && doc.fonts.ready ? doc.fonts.ready : Promise.resolve();
-        settled.then(measure);
+        const fonts = doc.fonts && doc.fonts.ready ? doc.fonts.ready : Promise.resolve();
+        Promise.all([fonts, appReady(doc)]).then(measure, (error) =>
+          emit('contrast-error', String(error)),
+        );
 
         function measure() {
           try {
