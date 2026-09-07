@@ -181,5 +181,15 @@
   "round_sheet_view_next_step": "Next step",
   "round_sheet_row_resolved_announcement": "{hero} resolved",
   "round_sheet_left_status": "left",
-  "round_sheet_withdrawn_status": "withdrawn"
+  "round_sheet_withdrawn_status": "withdrawn",
+  "round_sheet_runestone_own_dice": "Own dice",
+  "round_sheet_runestone_black_die": "Black die",
+  "round_sheet_brew_drink": "Drink the brew",
+  "round_sheet_brew_decline": "Decline the brew",
+  "round_sheet_herb_use": "Spend +{bonus} herb",
+  "round_sheet_herb_none": "No herb",
+  "round_sheet_shield_raise": "Raise the shield",
+  "round_sheet_shield_no_shield": "No shield",
+  "round_sheet_wizard_flip_action": "Flip {value}",
+  "round_sheet_wizard_flip_decline": "Decline the flip"
 }

@@ -174,6 +174,14 @@ export interface RoundProgress {
   allyBonus: number;
 }
 
+// Every variant carries `roundProgress` (spec §10.2's round-sheet reads it to know which heroes'
+// dice have already landed): `ui/round-sheet.ts` peeks whichever decision the round is currently
+// paused on to keep its own "latest known state of the round" snapshot fresh, and the round can
+// legally move from one hero's dice straight into another hero's `DP-RETREAT`/`DP-RUNESTONE`/
+// `DP-ARCHER-STOP`/`DP-SHIELD` with no `DP-WIZARD-FLIP`/`DP-BREW`/`DP-HERB` in between — without
+// this on every variant, a landed die could go dark again the moment the pending decision moves
+// on. `DP-CARD` is not among these variants at all yet (`DecisionPointId` names it, but ticket 21
+// still owns its actual shape — see that constant's own comment) — nothing here guesses at it.
 export type DecisionPoint =
   | {
       id: 'DP-RETREAT';
@@ -181,6 +189,7 @@ export type DecisionPoint =
       hero: HeroKind;
       effectiveWillpower: number;
       overtimeCost: number;
+      roundProgress: RoundProgress;
       legalOptions: RetreatValue[];
     }
   | {
@@ -190,6 +199,7 @@ export type DecisionPoint =
       hoursLeft: number;
       overtimeLeft: number;
       willpowerAfterCost: number;
+      roundProgress: RoundProgress;
       legalOptions: OvertimeValue[];
     }
   | {
@@ -199,6 +209,7 @@ export type DecisionPoint =
       /** His own-dice row, read from effective willpower *after* any overtime cost (spec §5.7). */
       diceCount: number;
       helmActive: boolean;
+      roundProgress: RoundProgress;
       legalOptions: RunestoneValue[];
     }
   | {
@@ -208,6 +219,7 @@ export type DecisionPoint =
       die: number;
       diceRolled: number;
       diceRemaining: number;
+      roundProgress: RoundProgress;
       legalOptions: ArcherStopValue[];
     }
   | {
@@ -251,6 +263,7 @@ export type DecisionPoint =
       hero: HeroKind;
       lossIfUnshielded: number;
       wouldKnockOut: boolean;
+      roundProgress: RoundProgress;
       legalOptions: ShieldValue[];
     };
 
@@ -467,6 +480,7 @@ function* rollHeroRow(
       hero: hero.kind,
       diceCount: ownDiceCount,
       helmActive: helmActiveFor(hero),
+      roundProgress: roundProgressOf(loop),
       legalOptions,
     };
     expectId(answer, 'DP-RUNESTONE');
@@ -496,6 +510,7 @@ function* rollHeroRow(
         die: face,
         diceRolled,
         diceRemaining,
+        roundProgress: roundProgressOf(loop),
         legalOptions,
       };
       expectId(answer, 'DP-ARCHER-STOP');
@@ -533,6 +548,7 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
       hero: hero.kind,
       effectiveWillpower: effWp,
       overtimeCost,
+      roundProgress: roundProgressOf(loop),
       legalOptions: retreatOptions,
     };
     expectId(retreatAnswer, 'DP-RETREAT');
@@ -556,6 +572,7 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
         hoursLeft: hero.hours,
         overtimeLeft: hero.overtime,
         willpowerAfterCost: effWp - 2,
+        roundProgress: roundProgressOf(loop),
         legalOptions: overtimeOptions,
       };
       expectId(overtimeAnswer, 'DP-OVERTIME');
@@ -693,6 +710,7 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
         hero: hero.kind,
         lossIfUnshielded: lossAmount,
         wouldKnockOut,
+        roundProgress: roundProgressOf(loop),
         legalOptions,
       };
       expectId(answer, 'DP-SHIELD');

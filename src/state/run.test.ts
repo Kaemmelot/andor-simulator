@@ -40,6 +40,7 @@ describe('toLogEntry', () => {
       die: 4,
       diceRolled: 2,
       diceRemaining: 1,
+      roundProgress: { heroes: [], allyBonus: 0 },
       legalOptions: ['stop', 'continue'],
     };
     const answer: Answer = {

@@ -510,6 +510,64 @@ describe('stepping (spec §5.4, §14.7)', () => {
     expect(persisted?.record.state.round).toBe(appState.battleState.round);
   });
 
+  it('step() with `at` re-answers an earlier decision, discarding everything after (spec §10.3)', async () => {
+    const { appState } = await setup();
+    appState.setMode('play');
+
+    // Round-start hero order is warrior, dwarf, archer, wizard (bootstrap.ts) — the warriors
+    // DP-RETREAT is index 0, the dwarfs is index 1.
+    const first = appState.step();
+    if (first.kind !== 'awaiting' || first.at.id !== 'DP-RETREAT') {
+      throw new Error('expected the warriors DP-RETREAT first');
+    }
+    const stay: Answer = {
+      id: 'DP-RETREAT',
+      value: 'stay',
+      answerer: 'human',
+      rationale: { kind: 'human' },
+    };
+    const afterFirst = appState.step(stay);
+    if (afterFirst.kind !== 'awaiting' || afterFirst.at.id !== 'DP-RETREAT') {
+      throw new Error('expected the dwarfs DP-RETREAT next');
+    }
+    appState.step(stay);
+    expect(appState.pendingAnswers).toHaveLength(2);
+
+    // Re-answer index 0 (the warrior) with `leave` instead — this must discard the dwarfs
+    // already-given answer (index 1) too, since the round replays from round-start plus the
+    // (now shorter) answer sequence rather than patching in place.
+    const leave: Answer = {
+      id: 'DP-RETREAT',
+      value: 'leave',
+      answerer: 'human',
+      rationale: { kind: 'human' },
+    };
+    const reanswered = appState.step(leave, 0);
+
+    expect(appState.pendingAnswers).toHaveLength(1);
+    expect(appState.pendingAnswers[0]?.answer).toBe('leave');
+    expect(appState.battleState.roundAnswers).toHaveLength(1);
+    expect(appState.battleState.roundAnswers[0]).toEqual(leave);
+    // The dwarfs DP-RETREAT is asked again — his prior `stay` never happened in this replay.
+    if (reanswered.kind !== 'awaiting' || reanswered.at.id !== 'DP-RETREAT') {
+      throw new Error('expected the dwarfs DP-RETREAT to be asked again after the replay');
+    }
+    expect(reanswered.at.hero).not.toBe('warrior');
+  });
+
+  it('step() with `at` out of range throws', async () => {
+    const { appState } = await setup();
+    appState.setMode('play');
+    appState.step();
+    const stay: Answer = {
+      id: 'DP-RETREAT',
+      value: 'stay',
+      answerer: 'human',
+      rationale: { kind: 'human' },
+    };
+    expect(() => appState.step(stay, 5)).toThrow();
+  });
+
   it('autopilotStep plays a full round with the auto-policy and is only valid in autopilot mode', async () => {
     const { appState } = await setup();
     appState.setMode('play');

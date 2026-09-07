@@ -181,5 +181,15 @@
   "round_sheet_view_next_step": "Nächster Schritt",
   "round_sheet_row_resolved_announcement": "{hero} abgeschlossen",
   "round_sheet_left_status": "zurückgezogen",
-  "round_sheet_withdrawn_status": "aufgegeben"
+  "round_sheet_withdrawn_status": "aufgegeben",
+  "round_sheet_runestone_own_dice": "Eigene Würfel",
+  "round_sheet_runestone_black_die": "Schwarzer Würfel",
+  "round_sheet_brew_drink": "Trank trinken",
+  "round_sheet_brew_decline": "Trank ablehnen",
+  "round_sheet_herb_use": "+{bonus}-Kraut einsetzen",
+  "round_sheet_herb_none": "Kein Kraut",
+  "round_sheet_shield_raise": "Schild heben",
+  "round_sheet_shield_no_shield": "Kein Schild",
+  "round_sheet_wizard_flip_action": "{value} umdrehen",
+  "round_sheet_wizard_flip_decline": "Umdrehen ablehnen"
 }

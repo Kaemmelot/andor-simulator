@@ -134,6 +134,7 @@ function archerStopPoint(die: number, diceRemaining: number): DecisionPoint {
     die,
     diceRolled: 1,
     diceRemaining,
+    roundProgress: { allyBonus: 0, heroes: [] },
     legalOptions: ['stop', 'continue'],
   };
 }
@@ -184,6 +185,7 @@ describe('DP-RUNESTONE', () => {
               hero: kind as HeroKind,
               diceCount,
               helmActive,
+              roundProgress: { allyBonus: 0, heroes: [] },
               legalOptions: ['own-dice', 'black-die'],
             },
             state,
@@ -207,6 +209,7 @@ describe('DP-RUNESTONE', () => {
         hero: 'warrior',
         diceCount: 5,
         helmActive: true,
+        roundProgress: { allyBonus: 0, heroes: [] },
         legalOptions: ['own-dice', 'black-die'],
       },
       state,
@@ -550,6 +553,7 @@ function shieldPoint(lossIfUnshielded: number, wouldKnockOut: boolean): Decision
     hero: 'warrior',
     lossIfUnshielded,
     wouldKnockOut,
+    roundProgress: { allyBonus: 0, heroes: [] },
     legalOptions: ['shield', 'no-shield'],
   };
 }
@@ -596,6 +600,7 @@ function retreatPoint(
     hero: 'warrior',
     effectiveWillpower,
     overtimeCost,
+    roundProgress: { allyBonus: 0, heroes: [] },
     legalOptions: ['stay', 'leave'],
   };
 }
@@ -639,6 +644,7 @@ describe('DP-OVERTIME', () => {
     hoursLeft: 0,
     overtimeLeft: 2,
     willpowerAfterCost: 6,
+    roundProgress: { allyBonus: 0, heroes: [] },
     legalOptions,
   });
 

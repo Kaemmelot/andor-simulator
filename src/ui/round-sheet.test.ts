@@ -9,11 +9,14 @@ import {
 } from '../engine';
 import { createDefaultBattleState } from '../state';
 import {
+  activeRowHero,
   buildRows,
   committedHeroesValue,
   defaultAnswerFor,
+  findAnswerIndex,
   isBlocking,
   peekCurrentDecision,
+  sheetMemoryFromAnswers,
 } from './round-sheet';
 
 function makeHero(kind: HeroKind, overrides: Partial<HeroState> = {}): HeroState {
@@ -53,6 +56,7 @@ describe('defaultAnswerFor', () => {
           hero: 'warrior',
           effectiveWillpower: 10,
           overtimeCost: 0,
+          roundProgress: { heroes: [], allyBonus: 0 },
           legalOptions: ['stay', 'leave'],
         },
         'stay',
@@ -65,6 +69,7 @@ describe('defaultAnswerFor', () => {
           hoursLeft: 0,
           overtimeLeft: 3,
           willpowerAfterCost: 8,
+          roundProgress: { heroes: [], allyBonus: 0 },
           legalOptions: ['pay', 'withdraw'],
         },
         'pay',
@@ -76,6 +81,7 @@ describe('defaultAnswerFor', () => {
           hero: 'warrior',
           diceCount: 2,
           helmActive: false,
+          roundProgress: { heroes: [], allyBonus: 0 },
           legalOptions: ['own-dice', 'black-die'],
         },
         'own-dice',
@@ -87,6 +93,7 @@ describe('defaultAnswerFor', () => {
           hero: 'warrior',
           lossIfUnshielded: 2,
           wouldKnockOut: false,
+          roundProgress: { heroes: [], allyBonus: 0 },
           legalOptions: ['shield', 'no-shield'],
         },
         'no-shield',
@@ -147,6 +154,7 @@ describe('defaultAnswerFor', () => {
         die: 4,
         diceRolled: 1,
         diceRemaining: 1,
+        roundProgress: { heroes: [], allyBonus: 0 },
         legalOptions: ['stop', 'continue'],
       }),
     ).toThrow();
@@ -163,6 +171,7 @@ describe('isBlocking', () => {
         die: 4,
         diceRolled: 1,
         diceRemaining: 0,
+        roundProgress: { heroes: [], allyBonus: 0 },
         legalOptions: ['stop', 'continue'],
       }),
     ).toBe(true);
@@ -173,6 +182,7 @@ describe('isBlocking', () => {
         hero: 'warrior',
         effectiveWillpower: 10,
         overtimeCost: 0,
+        roundProgress: { heroes: [], allyBonus: 0 },
         legalOptions: ['stay', 'leave'],
       }),
     ).toBe(false);
@@ -222,6 +232,7 @@ describe('buildRows', () => {
         hero: 'warrior',
         effectiveWillpower: 10,
         overtimeCost: 0,
+        roundProgress: { heroes: [], allyBonus: 0 },
         legalOptions: ['stay', 'leave'],
       },
       new Set(),
@@ -289,6 +300,30 @@ describe('buildRows', () => {
     expect(rows[1]?.state).toBe('current');
   });
 
+  it('marks the flip owner current, not the wizard answering it, for DP-WIZARD-FLIP', () => {
+    const heroes = [makeHero('warrior'), makeHero('wizard')];
+    const rows = buildRows(
+      heroes,
+      null,
+      {
+        id: 'DP-WIZARD-FLIP',
+        round: 1,
+        hero: 'wizard',
+        ownerHero: 'warrior',
+        keptDice: [4],
+        die: 'd6',
+        diceRemaining: 0,
+        helmActive: false,
+        roundProgress: { heroes: [], allyBonus: 0 },
+        legalOptions: [{ decision: 'decline' }],
+      },
+      new Set(),
+      new Set(),
+    );
+    expect(rows[0]?.state).toBe('current'); // warrior, the owner
+    expect(rows[1]?.state).toBe('not-started'); // wizard, merely answering
+  });
+
   it('marks a hero left or withdrawn from the sheet-local sets, overriding progress', () => {
     const heroes = [makeHero('warrior'), makeHero('wizard')];
     const rows = buildRows(heroes, null, null, new Set(['warrior']), new Set(['wizard']));
@@ -297,13 +332,119 @@ describe('buildRows', () => {
   });
 });
 
+describe('findAnswerIndex', () => {
+  const human = { answerer: 'human' as const, rationale: { kind: 'human' as const } };
+
+  it('finds an already-answered decision by replaying the round from the start', () => {
+    // A wizard alongside keeps the round awaiting past the runestone choice (his flip offers on
+    // the warriors dice), which a lone rune-stone warrior would not — the round would otherwise
+    // run straight to `ready`/`done` with no further yields, clearing `roundAnswers` entirely.
+    const base = makeHero('warrior');
+    const heroes = [{ ...base, items: { ...base.items, runeStones: true } }, makeHero('wizard')];
+    let state = makeState(heroes);
+
+    let result = step(state, { id: 'DP-RETREAT', value: 'stay', ...human });
+    if (result.kind !== 'awaiting' || result.at.id !== 'DP-RETREAT') {
+      throw new Error('expected the wizards DP-RETREAT next');
+    }
+    result = step(result.state, { id: 'DP-RETREAT', value: 'stay', ...human });
+    if (result.kind !== 'awaiting' || result.at.id !== 'DP-RUNESTONE') {
+      throw new Error('expected DP-RUNESTONE next');
+    }
+    result = step(result.state, { id: 'DP-RUNESTONE', value: 'own-dice', ...human });
+    if (result.kind !== 'awaiting') throw new Error('expected the round still in progress');
+    state = result.state;
+
+    expect(findAnswerIndex(state, (p) => p.id === 'DP-RUNESTONE' && p.hero === 'warrior')).toBe(2);
+    expect(findAnswerIndex(state, (p) => p.id === 'DP-SHIELD')).toBeNull();
+  });
+
+  it('returns the latest match, not the first, when a decision recurs', () => {
+    // The warrior rolls several dice, none one-at-a-time: each kept die offers the wizard a flip
+    // (declined here), landing more than one DP-WIZARD-FLIP entry for the same owner this round.
+    const state = makeState([makeHero('warrior'), makeHero('wizard')]);
+    let result = step(state, { id: 'DP-RETREAT', value: 'stay', ...human });
+    if (result.kind !== 'awaiting' || result.at.id !== 'DP-RETREAT') {
+      throw new Error('expected the wizards DP-RETREAT next');
+    }
+    result = step(result.state, { id: 'DP-RETREAT', value: 'stay', ...human });
+    if (result.kind !== 'awaiting' || result.at.id !== 'DP-WIZARD-FLIP') {
+      throw new Error('expected the first flip offer on the warriors first die');
+    }
+    result = step(result.state, { id: 'DP-WIZARD-FLIP', value: { decision: 'decline' }, ...human });
+    if (result.kind !== 'awaiting' || result.at.id !== 'DP-WIZARD-FLIP') {
+      throw new Error('expected a second flip offer on the warriors second die');
+    }
+    const secondFlipIndex = result.state.roundAnswers.length;
+    result = step(result.state, { id: 'DP-WIZARD-FLIP', value: { decision: 'decline' }, ...human });
+    if (result.kind !== 'awaiting') throw new Error('expected the round still in progress');
+
+    expect(
+      findAnswerIndex(result.state, (p) => p.id === 'DP-WIZARD-FLIP' && p.ownerHero === 'warrior'),
+    ).toBe(secondFlipIndex);
+  });
+});
+
+describe('sheetMemoryFromAnswers', () => {
+  const human = { answerer: 'human' as const, rationale: { kind: 'human' as const } };
+
+  it('reports a hero as left or withdrawn from the answer log alone', () => {
+    const state = makeState([makeHero('warrior'), makeHero('wizard')]);
+    let result = step(state, { id: 'DP-RETREAT', value: 'leave', ...human });
+    if (result.kind !== 'awaiting') throw new Error('expected the wizards DP-RETREAT next');
+    result = step(result.state, { id: 'DP-RETREAT', value: 'stay', ...human });
+
+    const memory = sheetMemoryFromAnswers(result.state);
+    expect(memory.leftHeroes.has('warrior')).toBe(true);
+    expect(memory.withdrawnHeroes.has('warrior')).toBe(false);
+  });
+
+  it('drops a discarded leave once a within-round reanswer truncates past it (spec §10.3)', () => {
+    const state = makeState([makeHero('warrior'), makeHero('wizard')]);
+    const result = step(state, { id: 'DP-RETREAT', value: 'leave', ...human });
+    if (result.kind !== 'awaiting') throw new Error('expected the wizards DP-RETREAT next');
+
+    // Re-answer index 0 (the warrior) with `stay` instead — the warrior's own earlier `leave`
+    // must stop being reported once the round has replayed past it.
+    const truncated: BattleState = { ...result.state, roundAnswers: [] };
+    const reanswered = step(truncated, { id: 'DP-RETREAT', value: 'stay', ...human });
+    if (reanswered.kind !== 'awaiting') throw new Error('expected the round still in progress');
+
+    expect(sheetMemoryFromAnswers(reanswered.state).leftHeroes.has('warrior')).toBe(false);
+  });
+});
+
+describe('activeRowHero', () => {
+  it('is the first not-started or current row, in row order', () => {
+    expect(
+      activeRowHero([
+        { hero: 'warrior', state: 'done', dieValue: 6, strength: 5, strModifier: 0 },
+        { hero: 'wizard', state: 'not-started', dieValue: null, strength: 5, strModifier: 0 },
+      ]),
+    ).toBe('wizard');
+    expect(
+      activeRowHero([
+        { hero: 'warrior', state: 'current', dieValue: null, strength: 5, strModifier: 0 },
+        { hero: 'wizard', state: 'not-started', dieValue: null, strength: 5, strModifier: 0 },
+      ]),
+    ).toBe('warrior');
+  });
+
+  it('is null once every row has resolved, left, or withdrawn', () => {
+    expect(
+      activeRowHero([
+        { hero: 'warrior', state: 'done', dieValue: 6, strength: 5, strModifier: 0 },
+        { hero: 'wizard', state: 'left', dieValue: null, strength: 5, strModifier: 0 },
+      ]),
+    ).toBeNull();
+  });
+});
+
 describe('committedHeroesValue', () => {
   it('is null when nothing has landed yet', () => {
     expect(
       committedHeroesValue(
-        [
-          { hero: 'warrior', state: 'current', dieValue: null, strength: 5, strModifier: 0 },
-        ],
+        [{ hero: 'warrior', state: 'current', dieValue: null, strength: 5, strModifier: 0 }],
         0,
       ),
     ).toBeNull();

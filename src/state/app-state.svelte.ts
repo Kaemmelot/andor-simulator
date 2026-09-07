@@ -93,8 +93,17 @@ export interface AppState {
   /** Edits the live, mid-fight `battleState` (round-sheet edits in `play` / `autopilot`); falls
    *  back to `editConfig` in `odds`, which has no separate mid-fight document. */
   editBattleState(updater: (state: BattleState) => BattleState): void;
-  /** Advances the round by one decision, human-driven. Throws in `odds`, which never steps. */
-  step(answer?: Answer): StepResult;
+  /** Advances the round by one decision, human-driven. Throws in `odds`, which never steps.
+   *
+   *  `at`, given, re-answers a decision already answered earlier in the round currently in
+   *  progress rather than the next pending one — index into `roundAnswers`/`pendingAnswers`
+   *  (spec §10.3/§10.4's within-round replay: "the round is recomputed, never mutated"). Whatever
+   *  was answered after `at` is discarded, not reapplied — `battle.ts`'s own replay always
+   *  recomputes purely from round-start plus the answer sequence, so a change partway through
+   *  invalidates everything after it (spec §10.3's "a retroactive archer stop makes his later
+   *  dice cease to exist"). The caller (`play`'s round sheet) is responsible for resuming its own
+   *  auto-advance past whatever this reopens. */
+  step(answer?: Answer, at?: number): StepResult;
   /** Plays the current round to its end, auto-answering every decision with the auto-policy.
    *  Valid only in `autopilot`. */
   autopilotStep(): StepResult;
@@ -466,20 +475,44 @@ class AppStateImpl implements AppState {
   // Stepping (spec §5, §14.7's second autosave trigger)
   // -------------------------------------------------------------------------
 
-  step(answer?: Answer): StepResult {
+  step(answer?: Answer, at?: number): StepResult {
     if (this.#mode === 'odds') {
       throw new Error('state: step() is not valid in odds mode — odds never steps (spec §5.2)');
     }
     this.#beforeMutate();
 
-    const pendingDP = this.#currentDecisionPoint;
-    if (pendingDP === null) {
-      this.#snapshots = [...this.#snapshots, this.#battleState];
+    // A re-answer replays from a *shorter* `roundAnswers` (spec §10.3/§10.4) rather than from
+    // `this.#battleState` as-is — `engineStep` always recomputes the round purely from round-start
+    // plus whichever answer sequence it is handed, so truncating is the entire mechanism; nothing
+    // downstream needs to know this call is a correction rather than the next pending decision.
+    let baseState = this.#battleState;
+    let pendingDP: DecisionPoint | null;
+    if (at !== undefined) {
+      if (at < 0 || at >= this.#battleState.roundAnswers.length) {
+        throw new Error('state: step() got an `at` out of range for this round');
+      }
+      baseState = { ...baseState, roundAnswers: baseState.roundAnswers.slice(0, at) };
+      const peeked = engineStep(baseState);
+      // Unreachable given the range check above: a valid index always has a decision behind it,
+      // since `roundAnswers` only ever grows by answering one.
+      if (peeked.kind !== 'awaiting') {
+        throw new Error('state: step() found nothing pending at `at` — this should not happen');
+      }
+      pendingDP = peeked.at;
+    } else {
+      pendingDP = this.#currentDecisionPoint;
+      if (pendingDP === null) {
+        this.#snapshots = [...this.#snapshots, this.#battleState];
+      }
     }
 
-    const result = engineStep(this.#battleState, answer);
+    const result = engineStep(baseState, answer);
     if (pendingDP !== null && answer !== undefined) {
-      this.#pendingAnswers = [...this.#pendingAnswers, toLogEntry(pendingDP, answer)];
+      const entry = toLogEntry(pendingDP, answer);
+      this.#pendingAnswers =
+        at !== undefined
+          ? [...this.#pendingAnswers.slice(0, at), entry]
+          : [...this.#pendingAnswers, entry];
     }
 
     this.#battleState = result.state;

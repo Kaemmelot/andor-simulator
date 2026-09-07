@@ -382,7 +382,7 @@
       {#if state.mode === 'play' && showRoundSheet}
         <RoundSheet
           battleState={state.battleState}
-          onStep={(answer) => state.step(answer)}
+          onStep={(answer, at) => state.step(answer, at)}
           onEditBattleState={(updater) => state.editBattleState(updater)}
         />
       {:else}
