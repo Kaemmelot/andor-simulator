@@ -2,6 +2,7 @@
   import { DEFAULT_TEXT_SIZE_PX, TEXT_SIZE_LADDER } from './config';
   import type {
     BattleOutcome,
+    CreaturePreset,
     CreatureState,
     Difficulty,
     HeroKind,
@@ -44,6 +45,24 @@
   // important surface is the one surface never measured. A count, not a flag: the harness wants a
   // few thousand fights that finish immediately, not the 10 000 a user would ask for.
   const requestedRun = Number(params.get('run'));
+  // `sheet=2` — the round sheet's own version of `run=` and `panel=`: switch to `play`, show the
+  // `Next step` view, and press `Next` that many times. Everything spec §10 describes (a resolved
+  // row, the committed foot, the head's hours line, the creature's own value on a round that has
+  // closed) exists only after the sheet has been stepped, and the harness cannot click.
+  // `creature=troll` — the default Gor dies in round 1, which is the one round the harness steps,
+  // so `Apply` (a round that ended without the *fight* ending) is otherwise unphotographable. Any
+  // willpower preset by name; the dragon is ticket 21's and the engine refuses it.
+  const requestedCreature = params.get('creature');
+  // `creatureHealth=60` — no willpower preset survives a well-rolled four-hero round, and a fight
+  // that ends has an outcome block (ticket 17) where `Apply` would be, so the one control that
+  // means "this round is over, the fight is not" needs a creature that outlasts a round.
+  const requestedCreatureHealth = Number(params.get('creatureHealth'));
+  // `sheetHead=open` — the head is a one-line summary until tapped (spec §10.6), so its hours line
+  // and per-hero modifiers never reach a screenshot without this.
+  const sheetHeadOpen = params.get('sheetHead') === 'open';
+  const rawSheetSteps = Number(params.get('sheet'));
+  const requestedSheetSteps =
+    Number.isFinite(rawSheetSteps) && rawSheetSteps > 0 ? rawSheetSteps : 0;
   // `storage=memory` — the harness declining IndexedDB up front instead of booting through the 3 s
   // timeout that a headless Chromium always spends anyway. Deterministic and immediate, which is
   // what a screenshot pipeline needs; the fallback itself still ships and is unit-tested.
@@ -304,6 +323,36 @@
     state.runManual();
   });
 
+  let sheetOpened = false;
+  $effect(() => {
+    const state = appState;
+    if (state === null || sheetOpened || requestedSheetSteps === 0) return;
+    sheetOpened = true;
+    if (requestedCreature !== null && requestedCreature !== 'dragon') {
+      const preset = requestedCreature as CreaturePreset;
+      state.editConfig((config) => ({
+        ...config,
+        creature: applyCreaturePreset(
+          config.creature,
+          preset,
+          config.setup.difficulty,
+          effectivePlayerCount(config.heroes, config.setup.playerCountOverride),
+        ),
+      }));
+    }
+    if (Number.isFinite(requestedCreatureHealth) && requestedCreatureHealth > 0) {
+      state.editConfig((config) => ({
+        ...config,
+        creature: {
+          ...config.creature,
+          health: { unit: 'willpower', current: requestedCreatureHealth },
+        },
+      }));
+    }
+    state.setMode('play');
+    showRoundSheet = true;
+  });
+
   $effect(() => {
     const state = appState;
     if (state === null) return;
@@ -381,6 +430,8 @@
 
       {#if state.mode === 'play' && showRoundSheet}
         <RoundSheet
+          initialSteps={requestedSheetSteps}
+          initialHeadExpanded={sheetHeadOpen}
           battleState={state.battleState}
           onStep={(answer, at) => state.step(answer, at)}
           onEditBattleState={(updater) => state.editBattleState(updater)}

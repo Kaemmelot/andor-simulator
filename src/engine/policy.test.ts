@@ -6,6 +6,7 @@ import {
   type CreatureState,
   type DecisionPoint,
   type HeroState,
+  type RoundProgress,
   type RoundProgressHero,
   step,
 } from './battle';
@@ -22,6 +23,12 @@ import {
   projectedRollShape,
   wholeRollFlipGain,
 } from './policy';
+
+/** An empty round-as-it-stands, for decision points these tests build by hand: no hero has rolled
+ *  and the creature has not either (`RoundProgress.creature`, spec §10.2's last row). */
+function emptyRoundProgress(heroes: RoundProgressHero[] = []): RoundProgress {
+  return { heroes, allyBonus: 0, creature: { strength: 0, strModifier: 0, dieValue: null } };
+}
 
 // ---------------------------------------------------------------------------
 // Fixture builders — a config is a battle state with no holes (spec §4.3).
@@ -134,7 +141,7 @@ function archerStopPoint(die: number, diceRemaining: number): DecisionPoint {
     die,
     diceRolled: 1,
     diceRemaining,
-    roundProgress: { allyBonus: 0, heroes: [] },
+    roundProgress: emptyRoundProgress(),
     legalOptions: ['stop', 'continue'],
   };
 }
@@ -185,7 +192,7 @@ describe('DP-RUNESTONE', () => {
               hero: kind as HeroKind,
               diceCount,
               helmActive,
-              roundProgress: { allyBonus: 0, heroes: [] },
+              roundProgress: emptyRoundProgress(),
               legalOptions: ['own-dice', 'black-die'],
             },
             state,
@@ -209,7 +216,7 @@ describe('DP-RUNESTONE', () => {
         hero: 'warrior',
         diceCount: 5,
         helmActive: true,
-        roundProgress: { allyBonus: 0, heroes: [] },
+        roundProgress: emptyRoundProgress(),
         legalOptions: ['own-dice', 'black-die'],
       },
       state,
@@ -264,10 +271,7 @@ function wizardFlipPoint(
     die: 'd6',
     diceRemaining: overrides.diceRemaining ?? 0,
     helmActive: overrides.helmActive ?? false,
-    roundProgress: {
-      allyBonus: 0,
-      heroes: [progressHero(ownerHero), ...laterHeroes],
-    },
+    roundProgress: emptyRoundProgress([progressHero(ownerHero), ...laterHeroes]),
     legalOptions: [
       { decision: 'decline' },
       ...keptDice.map((_, dieIndex) => ({ decision: 'flip' as const, dieIndex })),
@@ -348,7 +352,7 @@ function brewPoint(
     highestSingle: values.doubledValue / 2,
     resolvedValue: values.resolvedValue,
     doubledValue: values.doubledValue,
-    roundProgress: { allyBonus: 0, heroes: [hero] },
+    roundProgress: emptyRoundProgress([hero]),
     legalOptions: ['drink', 'decline'],
   };
 }
@@ -455,10 +459,7 @@ function herbPoint(dieValue: number, currentWillpower = 10, tokens = THREE_TOKEN
     round: 1,
     hero: 'warrior',
     availableTokens: tokens,
-    roundProgress: {
-      allyBonus: 0,
-      heroes: [progressHero('warrior', { dieValue, currentWillpower })],
-    },
+    roundProgress: emptyRoundProgress([progressHero('warrior', { dieValue, currentWillpower })]),
     legalOptions: [
       { decision: 'none' },
       ...tokens.map((token) => ({ decision: 'use' as const, tokenIndex: token.tokenIndex })),
@@ -553,7 +554,7 @@ function shieldPoint(lossIfUnshielded: number, wouldKnockOut: boolean): Decision
     hero: 'warrior',
     lossIfUnshielded,
     wouldKnockOut,
-    roundProgress: { allyBonus: 0, heroes: [] },
+    roundProgress: emptyRoundProgress(),
     legalOptions: ['shield', 'no-shield'],
   };
 }
@@ -600,7 +601,7 @@ function retreatPoint(
     hero: 'warrior',
     effectiveWillpower,
     overtimeCost,
-    roundProgress: { allyBonus: 0, heroes: [] },
+    roundProgress: emptyRoundProgress(),
     legalOptions: ['stay', 'leave'],
   };
 }
@@ -644,7 +645,7 @@ describe('DP-OVERTIME', () => {
     hoursLeft: 0,
     overtimeLeft: 2,
     willpowerAfterCost: 6,
-    roundProgress: { allyBonus: 0, heroes: [] },
+    roundProgress: emptyRoundProgress(),
     legalOptions,
   });
 

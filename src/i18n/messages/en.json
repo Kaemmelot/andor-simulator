@@ -179,7 +179,7 @@
   "round_sheet_rules_remark_brew": "By the rules the brew is drunk before the dice.",
   "round_sheet_view_game_values": "Game values",
   "round_sheet_view_next_step": "Next step",
-  "round_sheet_row_resolved_announcement": "{hero} resolved",
+  "round_sheet_row_resolved_announcement": "{hero} resolved - battle value {value}",
   "round_sheet_left_status": "left",
   "round_sheet_withdrawn_status": "withdrawn",
   "round_sheet_runestone_own_dice": "Own dice",
@@ -191,5 +191,11 @@
   "round_sheet_shield_raise": "Raise the shield",
   "round_sheet_shield_no_shield": "No shield",
   "round_sheet_wizard_flip_action": "Flip {value}",
-  "round_sheet_wizard_flip_decline": "Decline the flip"
+  "round_sheet_wizard_flip_decline": "Decline the flip",
+  "round_sheet_head_hours_line": "Paid this round: {hours} hours, {overtime} overtime",
+  "round_sheet_head_hour_paid": "hour paid",
+  "round_sheet_head_overtime_paid": "overtime paid",
+  "round_sheet_head_modifier": "Bonus this round: willpower {willpower}, strength {strength}",
+  "round_sheet_row_select": "Make {hero}'s row the current one",
+  "round_sheet_applied_round": "applied"
 }

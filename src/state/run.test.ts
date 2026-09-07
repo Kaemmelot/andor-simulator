@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { AUTO_RUN_FLOOR_FIGHTS, AUTO_RUN_MAX_FIGHTS } from '../config';
-import type { Answer, DecisionPoint } from '../engine';
+import type { Answer, DecisionPoint, RoundProgress, RoundProgressHero } from '../engine';
 import type { Aggregate } from '../stats';
 import { autoRunStopping, manualStopping, toLogEntry, toStoredAggregate } from './run';
+
+/** An empty round-as-it-stands, for decision points these tests build by hand: no hero has rolled
+ *  and the creature has not either (`RoundProgress.creature`, spec §10.2's last row). */
+function emptyRoundProgress(heroes: RoundProgressHero[] = []): RoundProgress {
+  return { heroes, allyBonus: 0, creature: { strength: 0, strModifier: 0, dieValue: null } };
+}
 
 describe('manualStopping', () => {
   it('is a fixed fight cap, taken straight from the setting', () => {
@@ -40,7 +46,7 @@ describe('toLogEntry', () => {
       die: 4,
       diceRolled: 2,
       diceRemaining: 1,
-      roundProgress: { heroes: [], allyBonus: 0 },
+      roundProgress: emptyRoundProgress(),
       legalOptions: ['stop', 'continue'],
     };
     const answer: Answer = {

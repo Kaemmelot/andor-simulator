@@ -69,8 +69,11 @@ export function defaultAnswerFor(point: DecisionPoint): Answer {
 /** Peeks the decision the round is currently paused on without answering it — a pure read through
  *  the engine's own `step`, never `AppState.step()` (which persists, invalidates the run, cancels
  *  an in-flight worker run — real side effects spec §11.8 ties to *every* call). `null` once the
- *  round has nothing left to decide (creature phase resolved, round `ready` or `done`). */
+ *  round has nothing left to decide (creature phase resolved, round `ready` or `done`), and `null`
+ *  on a finished battle, which `battle.step` refuses to be called on at all — the sheet stays on
+ *  screen after the last round (its outcome block is ticket 17), so it may not throw there. */
 export function peekCurrentDecision(state: BattleState): DecisionPoint | null {
+  if (state.outcome !== null) return null;
   const result = engineStep(state);
   return result.kind === 'awaiting' ? result.at : null;
 }
@@ -156,17 +159,31 @@ export function findAnswerIndex(
   return null;
 }
 
-/** Which heroes this round's answer log already has `leave` (`DP-RETREAT`) or `withdraw`
- *  (`DP-OVERTIME`) for — derived fresh from `battleState.roundAnswers` rather than kept as the
- *  sheet's own side-channel `$state`, because a within-round reanswer (spec §10.3/§10.4) can
- *  discard an earlier leave/withdraw that a side-channel set would otherwise keep reporting after
- *  it no longer happened. `buildRows`'s `leftHeroes`/`withdrawnHeroes` want exactly this. */
-export function sheetMemoryFromAnswers(battleState: BattleState): {
+export interface SheetMemory {
   leftHeroes: Set<HeroKind>;
   withdrawnHeroes: Set<HeroKind>;
-} {
+  /** Heroes who paid an hour off the clock in `R1b` this round. */
+  hoursPaid: Set<HeroKind>;
+  /** Heroes who paid an *overtime* hour (and its 2 willpower) instead. */
+  overtimePaid: Set<HeroKind>;
+}
+
+/** What this round's answer log already says about `R1` — who left (`DP-RETREAT`), who withdrew
+ *  (`DP-OVERTIME`), and who paid which kind of hour (spec §10.6's head). Derived fresh from
+ *  `battleState.roundAnswers` rather than kept as the sheet's own side-channel `$state`, because a
+ *  within-round reanswer (spec §10.3/§10.4) can discard an earlier answer that a side-channel set
+ *  would otherwise keep reporting after it no longer happened.
+ *
+ *  Paying the ordinary hour is not a decision point at all — `battle.ts`'s `R1b` just decrements
+ *  the clock — so it is read off the `DP-RETREAT` the hero *did* answer: its `overtimeCost` is 0
+ *  exactly when he still had an hour left, and 2 when the round is about to ask `DP-OVERTIME`
+ *  instead. That keeps the head's hours line derived from the same replay everything else here is,
+ *  with no second copy of `R1`'s rule. */
+export function sheetMemoryFromAnswers(battleState: BattleState): SheetMemory {
   const leftHeroes = new Set<HeroKind>();
   const withdrawnHeroes = new Set<HeroKind>();
+  const hoursPaid = new Set<HeroKind>();
+  const overtimePaid = new Set<HeroKind>();
   for (let i = 0; i < battleState.roundAnswers.length; i += 1) {
     const answer = battleState.roundAnswers[i];
     if (answer === undefined) continue;
@@ -178,12 +195,17 @@ export function sheetMemoryFromAnswers(battleState: BattleState): {
     const peeked = engineStep(truncated);
     // Unreachable: a valid index always has a decision behind it.
     if (peeked.kind !== 'awaiting') continue;
-    if (answer.id === 'DP-RETREAT' && answer.value === 'leave') leftHeroes.add(peeked.at.hero);
-    if (answer.id === 'DP-OVERTIME' && answer.value === 'withdraw') {
-      withdrawnHeroes.add(peeked.at.hero);
+    const point = peeked.at;
+    if (answer.id === 'DP-RETREAT' && point.id === 'DP-RETREAT') {
+      if (answer.value === 'leave') leftHeroes.add(point.hero);
+      else if (point.overtimeCost === 0) hoursPaid.add(point.hero);
+    }
+    if (answer.id === 'DP-OVERTIME' && point.id === 'DP-OVERTIME') {
+      if (answer.value === 'withdraw') withdrawnHeroes.add(point.hero);
+      else overtimePaid.add(point.hero);
     }
   }
-  return { leftHeroes, withdrawnHeroes };
+  return { leftHeroes, withdrawnHeroes, hoursPaid, overtimePaid };
 }
 
 /** The first row not yet resolved (spec §10.5's "current hero"): the target `advance()` (in
@@ -194,6 +216,21 @@ export function activeRowHero(rows: readonly RoundSheetHeroRow[]): HeroKind | nu
   return row?.hero ?? null;
 }
 
+/** One hero row's battle value — strength, this round's strength modifier, and the die that
+ *  landed. `null` until it has. */
+export function heroRowValue(row: RoundSheetHeroRow): number | null {
+  if (row.dieValue === null) return null;
+  return row.strength + row.strModifier + row.dieValue;
+}
+
+/** The creature row (spec §10.2's last row) and the second half of the foot's committed line.
+ *  `null` until `R4` has rolled, which is after every hero — so this is the em dash for most of
+ *  the round, exactly as spec §10.8's example prints it. */
+export function creatureRowValue(progress: RoundProgress | null): number | null {
+  if (progress === null || progress.creature.dieValue === null) return null;
+  return progress.creature.strength + progress.creature.strModifier + progress.creature.dieValue;
+}
+
 /** The foot's committed line (spec §10.8): sums only rows whose die has landed. `null` when
  *  nothing has landed yet, so the caller renders the em dash rather than a bare `0`. */
 export function committedHeroesValue(
@@ -202,8 +239,36 @@ export function committedHeroesValue(
 ): number | null {
   const landed = rows.filter((row) => row.dieValue !== null);
   if (landed.length === 0) return null;
-  return (
-    landed.reduce((sum, row) => sum + row.strength + row.strModifier + (row.dieValue ?? 0), 0) +
-    allyBonus
-  );
+  return landed.reduce((sum, row) => sum + (heroRowValue(row) ?? 0), 0) + allyBonus;
+}
+
+/** Which answer to re-give so that `hero`'s row becomes the live one again — spec §10.6's
+ *  "tapping a hero's row makes it the current row", applied backwards to a row that has already
+ *  resolved. `null` when there is no such answer, in which case the tap does nothing.
+ *
+ *  `roundAnswers` is monotone in "has this hero's die landed yet": `null` up to some index `j`,
+ *  a value from there on. Re-giving answer `j - 1` — with the value it already had, so the replay
+ *  up to that point is identical and only what came *after* is discarded (spec §10.3) — leaves the
+ *  round paused on decision `j`, the last one at which his die had not yet landed.
+ *
+ *  For a hero whose row holds no decision of its own — no rune stone, brew, herb, flip or archer
+ *  stop — decision `j` belongs to another row, because a die with nothing to decide about it is
+ *  not separately addressable until ticket 16 gives every die its own step. The round still
+ *  genuinely reopens at a point before he rolled, which is as close as the engine's own order
+ *  allows anyone to get. */
+export function rewindIndexForRow(battleState: BattleState, hero: HeroKind): number | null {
+  const dieHasLandedAt = (index: number): boolean => {
+    const truncated: BattleState = {
+      ...battleState,
+      roundAnswers: battleState.roundAnswers.slice(0, index),
+    };
+    const peeked = engineStep(truncated);
+    // Unreachable for an in-range index: a valid one always has a decision behind it.
+    if (peeked.kind !== 'awaiting') return true;
+    return (peeked.at.roundProgress.heroes.find((p) => p.hero === hero)?.dieValue ?? null) !== null;
+  };
+  for (let j = battleState.roundAnswers.length - 1; j >= 0; j -= 1) {
+    if (!dieHasLandedAt(j)) return j >= 1 ? j - 1 : null;
+  }
+  return null;
 }

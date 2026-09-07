@@ -22,6 +22,7 @@
     decreaseLabel,
     increaseLabel,
     invalid = false,
+    disabled = false,
     describedBy,
     onchange,
   }: {
@@ -33,6 +34,10 @@
     decreaseLabel: string;
     increaseLabel: string;
     invalid?: boolean;
+    /** Read-only rather than absent — a frozen round sheet (spec §10.5) still shows its round
+     *  number, it just cannot be retyped. `aria-disabled` on the spinbutton, `disabled` on the
+     *  two step buttons: the value stays reachable and announced either way. */
+    disabled?: boolean;
     describedBy?: string;
     onchange: (value: number) => void;
   } = $props();
@@ -48,6 +53,7 @@
   const text = $derived(localText ?? String(value));
 
   function commit(next: number): void {
+    if (disabled) return;
     localText = null;
     if (next !== value) onchange(next);
   }
@@ -95,7 +101,13 @@
 <div class="number-field">
   <span id={labelId} class="number-field-label">{label}</span>
   <div class="number-field-controls">
-    <button type="button" class="step" aria-label={decreaseLabel} onclick={() => step_(-1)}>
+    <button
+      type="button"
+      class="step"
+      {disabled}
+      aria-label={decreaseLabel}
+      onclick={() => step_(-1)}
+    >
       −
     </button>
     <span class="sizer" data-value={text === '' ? ' ' : text}>
@@ -116,6 +128,8 @@
         aria-valuemax={max}
         aria-valuenow={value}
         aria-invalid={invalid || undefined}
+        aria-disabled={disabled || undefined}
+        readonly={disabled}
         aria-describedby={describedBy}
         value={text}
         oninput={(event) => onInput(event.currentTarget.value)}
@@ -123,7 +137,13 @@
         onkeydown={onKeydown}
       />
     </span>
-    <button type="button" class="step" aria-label={increaseLabel} onclick={() => step_(1)}>
+    <button
+      type="button"
+      class="step"
+      {disabled}
+      aria-label={increaseLabel}
+      onclick={() => step_(1)}
+    >
       +
     </button>
   </div>

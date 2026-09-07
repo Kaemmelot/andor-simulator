@@ -487,3 +487,62 @@ describe('loadBattleState', () => {
     expect(readOnly).toBe(false);
   });
 });
+
+describe('the round as played (spec §10.2, §10.8)', () => {
+  const human = { answerer: 'human' as const, rationale: { kind: 'human' as const } };
+
+  /** The uneventful answer to whatever is pending — enough to walk a round to its end. */
+  function uneventful(at: DecisionPoint): Answer {
+    switch (at.id) {
+      case 'DP-RETREAT':
+        return { id: 'DP-RETREAT', value: 'stay', ...human };
+      case 'DP-OVERTIME':
+        return { id: 'DP-OVERTIME', value: 'pay', ...human };
+      case 'DP-RUNESTONE':
+        return { id: 'DP-RUNESTONE', value: 'own-dice', ...human };
+      case 'DP-ARCHER-STOP':
+        return { id: 'DP-ARCHER-STOP', value: 'stop', ...human };
+      case 'DP-WIZARD-FLIP':
+        return { id: 'DP-WIZARD-FLIP', value: { decision: 'decline' }, ...human };
+      case 'DP-BREW':
+        return { id: 'DP-BREW', value: 'decline', ...human };
+      case 'DP-HERB':
+        return { id: 'DP-HERB', value: { decision: 'none' }, ...human };
+      case 'DP-SHIELD':
+        return { id: 'DP-SHIELD', value: 'no-shield', ...human };
+    }
+  }
+
+  function answerEverything(state: BattleState) {
+    let result = step(state);
+    while (result.kind === 'awaiting') {
+      result = step(result.state, uneventful(result.at));
+    }
+    return result;
+  }
+
+  it('carries the creature`s own die value once R4 has rolled, and not before', () => {
+    const state = makeState({ heroes: [makeHero('warrior'), makeHero('wizard')] });
+    const first = step(state);
+    if (first.kind !== 'awaiting') throw new Error('expected a first decision point');
+    // Nothing has rolled at the round`s first decision, the creature least of all: it rolls after
+    // every hero, which is why the foot reads `creature —` for most of a round.
+    expect(first.at.roundProgress.creature.dieValue).toBeNull();
+
+    // `answerEverything` only returns once the round has committed, so `roundProgress` is the
+    // round as it was played.
+    const finished = answerEverything(state);
+    expect(finished.roundProgress.creature.dieValue).not.toBeNull();
+    expect(finished.roundProgress.creature.strength).toBe(state.creature.strength);
+  });
+
+  it('is the round that produced the result, not its aftermath', () => {
+    const state = makeState({ heroes: [makeHero('warrior'), makeHero('wizard')] });
+    const finished = answerEverything(state);
+    // Every hero`s die is in it, which no committed BattleState carries — that is the whole
+    // reason the round sheet gets `roundProgress` back on the boundary result.
+    for (const hero of finished.roundProgress.heroes) {
+      expect(hero.dieValue).not.toBeNull();
+    }
+  });
+});

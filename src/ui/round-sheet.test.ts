@@ -5,6 +5,8 @@ import {
   type DecisionPoint,
   type HeroKind,
   type HeroState,
+  type RoundProgress,
+  type RoundProgressHero,
   step,
 } from '../engine';
 import { createDefaultBattleState } from '../state';
@@ -14,10 +16,19 @@ import {
   committedHeroesValue,
   defaultAnswerFor,
   findAnswerIndex,
+  creatureRowValue,
+  heroRowValue,
   isBlocking,
   peekCurrentDecision,
+  rewindIndexForRow,
   sheetMemoryFromAnswers,
 } from './round-sheet';
+
+/** An empty round-as-it-stands, for decision points these tests build by hand: no hero has rolled
+ *  and the creature has not either (`RoundProgress.creature`, spec §10.2's last row). */
+function emptyRoundProgress(heroes: RoundProgressHero[] = []): RoundProgress {
+  return { heroes, allyBonus: 0, creature: { strength: 0, strModifier: 0, dieValue: null } };
+}
 
 function makeHero(kind: HeroKind, overrides: Partial<HeroState> = {}): HeroState {
   return {
@@ -56,7 +67,7 @@ describe('defaultAnswerFor', () => {
           hero: 'warrior',
           effectiveWillpower: 10,
           overtimeCost: 0,
-          roundProgress: { heroes: [], allyBonus: 0 },
+          roundProgress: emptyRoundProgress(),
           legalOptions: ['stay', 'leave'],
         },
         'stay',
@@ -69,7 +80,7 @@ describe('defaultAnswerFor', () => {
           hoursLeft: 0,
           overtimeLeft: 3,
           willpowerAfterCost: 8,
-          roundProgress: { heroes: [], allyBonus: 0 },
+          roundProgress: emptyRoundProgress(),
           legalOptions: ['pay', 'withdraw'],
         },
         'pay',
@@ -81,7 +92,7 @@ describe('defaultAnswerFor', () => {
           hero: 'warrior',
           diceCount: 2,
           helmActive: false,
-          roundProgress: { heroes: [], allyBonus: 0 },
+          roundProgress: emptyRoundProgress(),
           legalOptions: ['own-dice', 'black-die'],
         },
         'own-dice',
@@ -93,7 +104,7 @@ describe('defaultAnswerFor', () => {
           hero: 'warrior',
           lossIfUnshielded: 2,
           wouldKnockOut: false,
-          roundProgress: { heroes: [], allyBonus: 0 },
+          roundProgress: emptyRoundProgress(),
           legalOptions: ['shield', 'no-shield'],
         },
         'no-shield',
@@ -113,7 +124,7 @@ describe('defaultAnswerFor', () => {
         highestSingle: 5,
         resolvedValue: 5,
         doubledValue: 10,
-        roundProgress: { heroes: [], allyBonus: 0 },
+        roundProgress: emptyRoundProgress(),
         legalOptions: ['drink', 'decline'],
       }).value,
     ).toBe('decline');
@@ -124,7 +135,7 @@ describe('defaultAnswerFor', () => {
         round: 1,
         hero: 'warrior',
         availableTokens: [{ tokenIndex: 0, bonus: 3 }],
-        roundProgress: { heroes: [], allyBonus: 0 },
+        roundProgress: emptyRoundProgress(),
         legalOptions: [{ decision: 'none' }, { decision: 'use', tokenIndex: 0 }],
       }).value,
     ).toEqual({ decision: 'none' });
@@ -139,7 +150,7 @@ describe('defaultAnswerFor', () => {
         die: 'd6',
         diceRemaining: 0,
         helmActive: false,
-        roundProgress: { heroes: [], allyBonus: 0 },
+        roundProgress: emptyRoundProgress(),
         legalOptions: [{ decision: 'decline' }, { decision: 'flip', dieIndex: 0 }],
       }).value,
     ).toEqual({ decision: 'decline' });
@@ -154,7 +165,7 @@ describe('defaultAnswerFor', () => {
         die: 4,
         diceRolled: 1,
         diceRemaining: 1,
-        roundProgress: { heroes: [], allyBonus: 0 },
+        roundProgress: emptyRoundProgress(),
         legalOptions: ['stop', 'continue'],
       }),
     ).toThrow();
@@ -171,7 +182,7 @@ describe('isBlocking', () => {
         die: 4,
         diceRolled: 1,
         diceRemaining: 0,
-        roundProgress: { heroes: [], allyBonus: 0 },
+        roundProgress: emptyRoundProgress(),
         legalOptions: ['stop', 'continue'],
       }),
     ).toBe(true);
@@ -182,7 +193,7 @@ describe('isBlocking', () => {
         hero: 'warrior',
         effectiveWillpower: 10,
         overtimeCost: 0,
-        roundProgress: { heroes: [], allyBonus: 0 },
+        roundProgress: emptyRoundProgress(),
         legalOptions: ['stay', 'leave'],
       }),
     ).toBe(false);
@@ -232,7 +243,7 @@ describe('buildRows', () => {
         hero: 'warrior',
         effectiveWillpower: 10,
         overtimeCost: 0,
-        roundProgress: { heroes: [], allyBonus: 0 },
+        roundProgress: emptyRoundProgress(),
         legalOptions: ['stay', 'leave'],
       },
       new Set(),
@@ -256,6 +267,7 @@ describe('buildRows', () => {
       heroes,
       {
         allyBonus: 0,
+        creature: { strength: 0, strModifier: 0, dieValue: null },
         heroes: [
           {
             hero: 'warrior',
@@ -284,7 +296,7 @@ describe('buildRows', () => {
         round: 1,
         hero: 'wizard',
         availableTokens: [],
-        roundProgress: { heroes: [], allyBonus: 0 },
+        roundProgress: emptyRoundProgress(),
         legalOptions: [{ decision: 'none' }],
       },
       new Set(),
@@ -314,7 +326,7 @@ describe('buildRows', () => {
         die: 'd6',
         diceRemaining: 0,
         helmActive: false,
-        roundProgress: { heroes: [], allyBonus: 0 },
+        roundProgress: emptyRoundProgress(),
         legalOptions: [{ decision: 'decline' }],
       },
       new Set(),
@@ -460,5 +472,117 @@ describe('committedHeroesValue', () => {
         4,
       ),
     ).toBe(6 + 5 + 1 + 4);
+  });
+});
+
+describe('heroRowValue and creatureRowValue', () => {
+  it('are null until the die has landed, and the sum once it has', () => {
+    const pending = {
+      hero: 'warrior' as const,
+      state: 'current' as const,
+      dieValue: null,
+      strength: 5,
+      strModifier: 0,
+    };
+    expect(heroRowValue(pending)).toBeNull();
+    expect(heroRowValue({ ...pending, state: 'done', dieValue: 6, strModifier: 3 })).toBe(14);
+
+    expect(creatureRowValue(null)).toBeNull();
+    expect(creatureRowValue(emptyRoundProgress())).toBeNull();
+    expect(
+      creatureRowValue({
+        heroes: [],
+        allyBonus: 0,
+        creature: { strength: 2, strModifier: 1, dieValue: 9 },
+      }),
+    ).toBe(12);
+  });
+});
+
+describe('sheetMemoryFromAnswers, on the hours the round has charged (spec §10.6)', () => {
+  const human = { answerer: 'human' as const, rationale: { kind: 'human' as const } };
+
+  it('counts an ordinary hour for a hero who stayed with hours still on his clock', () => {
+    const state = makeState([makeHero('warrior'), makeHero('wizard')]);
+    const result = step(state, { id: 'DP-RETREAT', value: 'stay', ...human });
+    if (result.kind !== 'awaiting') throw new Error('expected the wizards DP-RETREAT next');
+    const memory = sheetMemoryFromAnswers(result.state);
+    expect(memory.hoursPaid.has('warrior')).toBe(true);
+    expect(memory.overtimePaid.has('warrior')).toBe(false);
+    // The wizard has not been asked yet, so nothing has been charged to him.
+    expect(memory.hoursPaid.has('wizard')).toBe(false);
+  });
+
+  it('counts an overtime hour instead once the clock has run out', () => {
+    const heroes = [makeHero('warrior', { hours: 0 }), makeHero('wizard')];
+    let result = step(makeState(heroes), { id: 'DP-RETREAT', value: 'stay', ...human });
+    if (result.kind !== 'awaiting' || result.at.id !== 'DP-OVERTIME') {
+      throw new Error('expected DP-OVERTIME for a warrior with no hours left');
+    }
+    result = step(result.state, { id: 'DP-OVERTIME', value: 'pay', ...human });
+    if (result.kind !== 'awaiting') throw new Error('expected the round still in progress');
+    const memory = sheetMemoryFromAnswers(result.state);
+    expect(memory.overtimePaid.has('warrior')).toBe(true);
+    expect(memory.hoursPaid.has('warrior')).toBe(false);
+  });
+
+  it('takes the hour back with a leave answered retroactively (spec §10.3)', () => {
+    const state = makeState([makeHero('warrior'), makeHero('wizard')]);
+    const stayed = step(state, { id: 'DP-RETREAT', value: 'stay', ...human });
+    if (stayed.kind !== 'awaiting') throw new Error('expected the wizards DP-RETREAT next');
+    expect(sheetMemoryFromAnswers(stayed.state).hoursPaid.has('warrior')).toBe(true);
+
+    const left = step(state, { id: 'DP-RETREAT', value: 'leave', ...human });
+    if (left.kind !== 'awaiting') throw new Error('expected the wizards DP-RETREAT next');
+    const memory = sheetMemoryFromAnswers(left.state);
+    expect(memory.hoursPaid.has('warrior')).toBe(false);
+    expect(memory.leftHeroes.has('warrior')).toBe(true);
+  });
+});
+
+describe('rewindIndexForRow (spec §10.6: tapping a resolved row)', () => {
+  const human = { answerer: 'human' as const, rationale: { kind: 'human' as const } };
+
+  it('is null while no die has landed at all', () => {
+    const state = makeState([makeHero('warrior'), makeHero('wizard')]);
+    const result = step(state, { id: 'DP-RETREAT', value: 'stay', ...human });
+    if (result.kind !== 'awaiting') throw new Error('expected the wizards DP-RETREAT next');
+    expect(rewindIndexForRow(result.state, 'warrior')).toBeNull();
+  });
+
+  it('points at the answer that reopens the row: re-giving it unlands that hero`s die', () => {
+    const state = makeState([makeHero('warrior'), makeHero('wizard')]);
+    let result = step(state, { id: 'DP-RETREAT', value: 'stay', ...human });
+    if (result.kind !== 'awaiting') throw new Error('expected the wizards DP-RETREAT next');
+    result = step(result.state, { id: 'DP-RETREAT', value: 'stay', ...human });
+    // The warrior rolls, offering the wizard a flip on each kept die; decline until his row is in.
+    while (result.kind === 'awaiting' && result.at.id === 'DP-WIZARD-FLIP') {
+      const landed = result.at.roundProgress.heroes.find((h) => h.hero === 'warrior');
+      if (landed?.dieValue != null) break;
+      result = step(result.state, {
+        id: 'DP-WIZARD-FLIP',
+        value: { decision: 'decline' },
+        ...human,
+      });
+    }
+    if (result.kind !== 'awaiting') throw new Error('expected the round still in progress');
+    const landedState = result.state;
+    const dieLanded = (s: typeof landedState) =>
+      peekCurrentDecision(s)?.roundProgress.heroes.find((h) => h.hero === 'warrior')?.dieValue ??
+      null;
+    if (dieLanded(landedState) === null) {
+      throw new Error('expected the warriors die to have landed');
+    }
+
+    const at = rewindIndexForRow(landedState, 'warrior');
+    expect(at).not.toBeNull();
+    const answer = landedState.roundAnswers[at ?? 0];
+    if (answer === undefined) throw new Error('expected an answer at that index');
+    const reopened = step(
+      { ...landedState, roundAnswers: landedState.roundAnswers.slice(0, at ?? 0) },
+      answer,
+    );
+    if (reopened.kind !== 'awaiting') throw new Error('expected the round still in progress');
+    expect(dieLanded(reopened.state)).toBeNull();
   });
 });

@@ -25,6 +25,7 @@ export type {
   Rationale,
   RetreatValue,
   RoundProgress,
+  RoundProgressCreature,
   RoundProgressHero,
   RunestoneValue,
   SetupInputs,

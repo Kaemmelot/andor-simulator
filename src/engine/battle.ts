@@ -167,11 +167,27 @@ export interface RoundProgressHero {
   dieValue: number | null;
 }
 
+/**
+ * The creature as the round currently has it — the sheet's last row (spec §10.2) and the second
+ * half of the foot's committed line (spec §10.8). `dieValue` is `null` until `R4` rolls, which is
+ * *after* every hero has finished, so `creature —` stands for almost the whole round exactly as
+ * §10.8's own example prints it. `strength`/`strModifier` are carried alongside so the row can
+ * print the same `strength + modifier + die` sum a hero row does, without the sheet reaching into
+ * `BattleState.creature` — which by then may already have taken this round's damage.
+ */
+export interface RoundProgressCreature {
+  strength: number;
+  strModifier: number;
+  /** `null` until `R4` has rolled. */
+  dieValue: number | null;
+}
+
 export interface RoundProgress {
   /** Every hero still participating after `R1`, in hero order. */
   heroes: RoundProgressHero[];
   /** +4 per ally, unconditional and attached to no hero (spec §4.5). */
   allyBonus: number;
+  creature: RoundProgressCreature;
 }
 
 // Every variant carries `roundProgress` (spec §10.2's round-sheet reads it to know which heroes'
@@ -321,9 +337,17 @@ export interface LogEntry {
   rationale: Rationale;
 }
 
+/**
+ * `roundProgress` on the two round-boundary variants is the round *as it was played*, captured
+ * after the creature's roll and before `R6` applies the loss and `RCLOSE` clears the modifiers —
+ * the only moment at which every value the round sheet prints (each hero's die, the creature's
+ * die, the modifiers that counted) exists at once. Without it the sheet could never show a
+ * finished round: a committed `BattleState` is the *next* round's starting values, and a hero's
+ * die value is not among them (spec §10.2's frozen sheet, §10.8's committed line).
+ */
 export type StepResult =
-  | { kind: 'done'; state: BattleState }
-  | { kind: 'ready'; state: BattleState }
+  | { kind: 'done'; state: BattleState; roundProgress: RoundProgress }
+  | { kind: 'ready'; state: BattleState; roundProgress: RoundProgress }
   | { kind: 'awaiting'; state: BattleState; at: DecisionPoint };
 
 // ---------------------------------------------------------------------------
@@ -387,6 +411,8 @@ interface RoundResult {
   prngState: PrngState;
   log: LogEntry[];
   outcome: BattleOutcome | null;
+  /** The round as played — see `StepResult`. */
+  roundProgress: RoundProgress;
 }
 
 interface RoundLoopState {
@@ -399,6 +425,8 @@ interface RoundLoopState {
   wizardFlipUsed: boolean;
   /** Resolved die value per hero, filled in as `R3` walks the hero order. */
   dieValues: Map<HeroKind, number>;
+  /** `null` until `R4` rolls; the creature rolls after every hero (spec §10.8's `creature —`). */
+  creatureDieValue: number | null;
 }
 
 function helmActiveFor(hero: HeroState): boolean {
@@ -421,6 +449,11 @@ function roundProgressOf(loop: RoundLoopState): RoundProgress {
         runeStones: hero.items.runeStones,
         dieValue: loop.dieValues.get(hero.kind) ?? null,
       })),
+    creature: {
+      strength: loop.creature.strength,
+      strModifier: loop.creature.strModifier,
+      dieValue: loop.creatureDieValue,
+    },
   };
 }
 
@@ -602,6 +635,9 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
       prngState: loop.prngState,
       log: loop.log,
       outcome: 'withdrawal',
+      // Nobody rolled and the creature never got its turn, so this is an empty sheet by
+      // construction — every `dieValue` here is `null`.
+      roundProgress: roundProgressOf(loop),
     };
   }
 
@@ -681,6 +717,7 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
     creatureFaces.push(face);
   }
   const creatureDieValue = resolveDieValue(creatureFaces, true);
+  loop.creatureDieValue = creatureDieValue;
   const creatureBattleValue = creatureDieValue + loop.creature.strength + loop.creature.strModifier;
 
   // R5 — the collective battle value (GAME_RULES.md §1.2, §8)
@@ -722,6 +759,11 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
       }
     }
   }
+
+  // The round as played, captured here and not at the end: `R6`/`R7`/`RCLOSE` below are about to
+  // spend the damage, knock heroes out and clear every modifier, and a sheet showing a finished
+  // round wants the values that *produced* that result, not the aftermath of it (spec §10.2).
+  const roundProgress = roundProgressOf(loop);
 
   // R6 — apply the loss (GAME_RULES.md §1 step 4)
   if (diff > 0) {
@@ -779,6 +821,7 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
     prngState: loop.prngState,
     log: loop.log,
     outcome,
+    roundProgress,
   };
 }
 
@@ -809,6 +852,7 @@ export function step(state: BattleState, answer?: Answer): StepResult {
     log: [],
     wizardFlipUsed: false,
     dieValues: new Map(),
+    creatureDieValue: null,
   };
   const generator = runRound(loop);
 
@@ -846,8 +890,8 @@ export function step(state: BattleState, answer?: Answer): StepResult {
     outcome: result.outcome,
   };
   return result.outcome !== null
-    ? { kind: 'done', state: finalState }
-    : { kind: 'ready', state: finalState };
+    ? { kind: 'done', state: finalState, roundProgress: result.roundProgress }
+    : { kind: 'ready', state: finalState, roundProgress: result.roundProgress };
 }
 
 function shuffleDragonCardIds(prngState: PrngState): [CardId[], PrngState] {

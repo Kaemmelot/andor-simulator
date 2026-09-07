@@ -168,6 +168,32 @@ for combo in "${PANEL_COMBOS[@]}"; do
 done
 
 echo
+echo '== the round sheet, stepped (?sheet=N — an unstepped sheet has no dice in it) =='
+# `play`'s own dense surface (spec §10.2): a resolved row, the head's hours and modifier lines, the
+# rules remark on the brew affordance, and — on the round that has closed — the creature's row and
+# the foot's second number. None of it exists before `Next` has been pressed, so this is the sheet's
+# equivalent of `run=` for the rail. Two steps lands the first rows; twelve carries a four-hero
+# round past its end (the archer blocks once per die he rolls), which is the only state in which the
+# creature's own value and `Apply` are on screen — against a troll with the health to outlast the
+# round, because a fight that is over has an outcome block (ticket 17) rather than an `Apply`.
+# `sheetHead=open` expands the head, which is a one-line summary until tapped.
+SHEET_COMBOS=(
+  "sheet-parchment-1440  1440 1600 theme=parchment&size=16&sheet=2&storage=memory"
+  "sheet-leather-1440    1440 1600 theme=leather&size=16&sheet=2&storage=memory"
+  "sheet-parchment-390-24 390 3200 theme=parchment&size=24&sheet=2&sheetHead=open&storage=memory"
+  "sheet-leather-390-24   390 3200 theme=leather&size=24&sheet=2&sheetHead=open&storage=memory"
+  "sheet-applied-parchment-1440 1440 1600 theme=parchment&size=16&sheet=12&sheetHead=open&creature=troll&creatureHealth=60&storage=memory"
+  "sheet-applied-leather-1440   1440 1600 theme=leather&size=16&sheet=12&sheetHead=open&creature=troll&creatureHealth=60&storage=memory"
+)
+for combo in "${SHEET_COMBOS[@]}"; do
+  read -r name w h query <<<"$combo"
+  screenshot "$name" "$w" "$h" "$query"
+  contrast_nodes "$name" "$w" "$h" "$query"
+  node scripts/contrast.mjs "$name" "$OUT/$name.contrast.log" "$OUT/$name.contrast.png" "$w" "$h" ||
+    RUN_FAILED=1
+done
+
+echo
 echo '== the rail, with numbers in it (?run=… — tier 1/2/3 exist only after a run) =='
 # The rail is the app (spec §8: "win chance is the app; everything else is supporting detail") and
 # until now it was the one surface the harness never photographed: with no run, tier 1 reads "run
