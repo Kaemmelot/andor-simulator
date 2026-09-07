@@ -22,6 +22,7 @@
   import HeroPanel from './ui/HeroPanel.svelte';
   import HeroRoster from './ui/HeroRoster.svelte';
   import { reorderHeroesByKind } from './ui/hero-order';
+  import RoundSheet from './ui/RoundSheet.svelte';
   import RunRail from './ui/RunRail.svelte';
   import SelectorRow from './ui/SelectorRow.svelte';
   import SettingsPanel from './ui/SettingsPanel.svelte';
@@ -67,6 +68,13 @@
 
   let appState = $state<AppState | null>(null);
   let openPanel = $state<PanelId | null>(PANEL_IDS.find((id) => id === requestedPanel) ?? null);
+
+  // The rail's `[ Game values | Next step ]` switch (spec §10.2, §10.5's own ASCII, ticket 15):
+  // exclusive views, local to this component rather than persisted — it is "which half of the
+  // screen you're looking at right now", not a fact about the battle. Only `play` has a round
+  // sheet to switch to yet (`autopilot` sharing it is ticket 18's), so leaving the mode drops
+  // straight back to `Game values` rather than stranding the switch on a view with nothing to show.
+  let showRoundSheet = $state(false);
 
   $effect(() => {
     let cancelled = false;
@@ -156,6 +164,7 @@
 
   function onModeChange(mode: BattleMode): void {
     appState?.setMode(mode);
+    if (mode !== 'play') showRoundSheet = false;
   }
 
   /** "Open an example win / wipe / withdrawal", and "open an aborted fight" (spec §8.4, ticket
@@ -342,21 +351,57 @@
           {m.storage_unavailable()}
         </p>
       {/if}
-      <HeroRoster
-        heroes={editable?.heroes ?? []}
-        selected={openPanel?.startsWith('hero:') ? (openPanel.slice(5) as HeroKind) : null}
-        locale={state.settings.locale}
-        onselect={(kind) => selectPanel(`hero:${kind}`)}
-        onreorder={reorderHeroes}
-      />
-      <SelectorRow
-        items={configPanels}
-        openId={openPanel}
-        label={m.selector_row_config()}
-        onselect={selectPanel}
-      />
 
-      {#if openPanel !== null && editable !== null}
+      {#if state.mode === 'play'}
+        <!-- The two-way switch (spec §10.2's own ASCII, ticket 15): exclusive views, the pending
+             prompt never mirrored into it. -->
+        <div role="tablist" aria-label={m.round_sheet_view_next_step()} class="flex gap-2">
+          <button
+            type="button"
+            role="tab"
+            class="selector-tab"
+            class:selector-tab-pressed={!showRoundSheet}
+            aria-selected={!showRoundSheet}
+            onclick={() => (showRoundSheet = false)}
+          >
+            {m.round_sheet_view_game_values()}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="selector-tab"
+            class:selector-tab-pressed={showRoundSheet}
+            aria-selected={showRoundSheet}
+            onclick={() => (showRoundSheet = true)}
+          >
+            {m.round_sheet_view_next_step()}
+          </button>
+        </div>
+      {/if}
+
+      {#if state.mode === 'play' && showRoundSheet}
+        <RoundSheet
+          battleState={state.battleState}
+          onStep={(answer) => state.step(answer)}
+          onEditBattleState={(updater) => state.editBattleState(updater)}
+        />
+      {:else}
+        <HeroRoster
+          heroes={editable?.heroes ?? []}
+          selected={openPanel?.startsWith('hero:') ? (openPanel.slice(5) as HeroKind) : null}
+          locale={state.settings.locale}
+          onselect={(kind) => selectPanel(`hero:${kind}`)}
+          onreorder={reorderHeroes}
+        />
+        <SelectorRow
+          items={configPanels}
+          openId={openPanel}
+          label={m.selector_row_config()}
+          onselect={selectPanel}
+        />
+      {/if}
+
+      {#if !(state.mode === 'play' && showRoundSheet) && openPanel !== null && editable !== null}
         <div class="panel p-4">
           {#if openPanel.startsWith('hero:')}
             {@const kind = openPanel.slice(5) as HeroKind}

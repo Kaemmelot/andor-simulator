@@ -56,10 +56,8 @@
   "storage_unavailable": "Dieser Browser erlaubt keinen Speicher - der Kampfsimulator läuft, aber nichts wird gesichert und ein Neuladen setzt alles zurück.",
   "app_loading": "Wird geladen ...",
   "rail_progress_label": "Abgeschlossene Kämpfe",
-
   "help_open": "Erklären",
   "help_close": "Schließen",
-
   "issue_no_participating_hero": "Mindestens ein Held muss teilnehmen.",
   "issue_creature_already_defeated": "Die Kreatur hat zu Beginn bereits {current} Gesundheit.",
   "issue_hero_strength_out_of_range": "Stärke {value} liegt außerhalb des gedruckten Bereichs {min}-{max}.",
@@ -69,7 +67,6 @@
   "issue_duplicate_dragon_card": "Diese Drachenkarte kommt im Stapel mehrfach vor.",
   "issue_too_many_herb_tokens": "{count} +{bonus}er-Kräuter sind zugewiesen, aber es gibt nur {allowed} davon im Spiel.",
   "issue_item_has_no_effect_for_this_hero": "Dieses Item hat für diesen Helden keine Wirkung.",
-
   "roster_heading": "Heldenreihenfolge",
   "roster_chip_label": "{hero}: Stärke {strength}, Willenskraft {willpower}, {dice} Würfel",
   "chip_hint_fights": "{count} Kämpfe",
@@ -80,7 +77,6 @@
   "dnd_dropped": "{itemLabel} abgelegt, Position {position} von {count} in {zoneLabel}",
   "dnd_zone_instruction": "Leertaste oder Eingabetaste hebt ein Element an, Pfeiltasten verschieben es, Escape bricht ab.",
   "dnd_zone_disabled_instruction": "Diese Liste kann nicht per Ziehen sortiert werden.",
-
   "hero_panel_participating": "Nimmt teil",
   "hero_panel_overtime_label": "Überstunden",
   "hero_panel_retreat_label": "Rückzugsschwelle",
@@ -90,7 +86,6 @@
   "note_inert_helm": "Der Helm hat für {hero} keine Wirkung.",
   "note_herb_locked": "Dieses Kraut ist gesperrt.",
   "note_rune_stones": "Wirft einen großen schwarzen Würfel anstelle der eigenen Würfel.",
-
   "item_helm": "Helm",
   "item_helm_toggle": "Helm umschalten",
   "item_rune_stones": "Runensteine",
@@ -101,7 +96,6 @@
   "item_uses_cycle": "{item}: {count} von {max} Anwendungen - antippen zum Weiterschalten",
   "item_lock": "{item} sperren",
   "item_unlock": "{item} entsperren",
-
   "herb_slot_plus3": "+3-Kraut",
   "herb_slot_plus4": "+4-Kraut",
   "herb_slot_unassigned": "Nicht zugewiesen",
@@ -109,12 +103,10 @@
   "herb_slot_held_by": "Bei {hero}",
   "herb_slot_take": "{hero} übernimmt",
   "herb_two_note": "Pro Runde darf nur ein Kraut gegessen werden.",
-
   "modifier_strength_label": "Stärke-Bonus, nur diese Runde",
   "modifier_willpower_label": "Willenskraft-Bonus, nur diese Runde",
   "modifier_help_label": "Rundenbonus erklären",
   "modifier_help_text": "Ein Bonus gilt nur für die laufende Runde; er wird nicht auf den dauerhaften Wert übernommen und fällt am Rundenende automatisch wieder auf null.",
-
   "creature_panel_preset_label": "Vorlage",
   "creature_preset_custom": "Eigene",
   "creature_preset_gor": "Gor",
@@ -133,13 +125,11 @@
   "creature_panel_dice_none": "kein Feld auf der Anzeige",
   "die_d6": "W6",
   "die_black": "großer schwarzer Würfel",
-
   "group_panel_allies_heading": "Verbündete",
   "ally_thorald": "Prinz Thorald",
   "ally_dwarves": "Schildzwerge",
   "group_panel_player_count_label": "Spielerzahl",
   "group_panel_player_count_auto": "Automatisch (teilnehmende Helden)",
-
   "settings_difficulty_label": "Schwierigkeit",
   "difficulty_easy": "Einfach",
   "difficulty_normal": "Normal",
@@ -171,5 +161,25 @@
   "theme_light": "Hell",
   "theme_dark": "Dunkel",
   "theme_system": "System",
-  "settings_text_size_label": "Textgröße"
+  "settings_text_size_label": "Textgröße",
+  "round_sheet_head_summary": "Runde {round} - {count} Helden",
+  "round_sheet_round_label": "Runde",
+  "round_sheet_participating_heading": "Nehmen teil",
+  "round_sheet_leave_action": "Rückzug",
+  "round_sheet_withdraw_action": "Aufgeben",
+  "round_sheet_die_train_wait_label": "Bei jedem Würfel warten",
+  "round_sheet_not_started": "...",
+  "round_sheet_rolling_next": "- würfelt als nächstes -",
+  "round_sheet_next": "Weiter",
+  "round_sheet_apply": "Übernehmen",
+  "round_sheet_archer_continue": "Nochmal würfeln",
+  "round_sheet_archer_stop": "Stopp",
+  "round_sheet_foot_heroes": "Helden {value}",
+  "round_sheet_foot_creature": "Kreatur {value}",
+  "round_sheet_rules_remark_brew": "Regelgemäß wird der Trank vor dem Würfeln getrunken.",
+  "round_sheet_view_game_values": "Spielwerte",
+  "round_sheet_view_next_step": "Nächster Schritt",
+  "round_sheet_row_resolved_announcement": "{hero} abgeschlossen",
+  "round_sheet_left_status": "zurückgezogen",
+  "round_sheet_withdrawn_status": "aufgegeben"
 }

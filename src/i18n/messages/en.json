@@ -56,10 +56,8 @@
   "storage_unavailable": "This browser is not allowing storage - the simulator works, but nothing is saved and a reload starts over.",
   "app_loading": "Loading...",
   "rail_progress_label": "Fights completed",
-
   "help_open": "Explain",
   "help_close": "Close",
-
   "issue_no_participating_hero": "At least one hero must participate.",
   "issue_creature_already_defeated": "The creature already has {current} health at the start.",
   "issue_hero_strength_out_of_range": "Strength {value} is outside the printed {min}-{max} range.",
@@ -69,7 +67,6 @@
   "issue_duplicate_dragon_card": "A dragon card appears more than once in the stack.",
   "issue_too_many_herb_tokens": "{count} +{bonus} herbs are assigned, but only {allowed} exist in the game.",
   "issue_item_has_no_effect_for_this_hero": "This item has no effect for this hero.",
-
   "roster_heading": "Hero order",
   "roster_chip_label": "{hero}: strength {strength}, willpower {willpower}, {dice} dice",
   "chip_hint_fights": "{count} fights",
@@ -80,7 +77,6 @@
   "dnd_dropped": "Dropped {itemLabel}, position {position} of {count} in {zoneLabel}",
   "dnd_zone_instruction": "Press space or enter to lift an item, arrow keys to move it, escape to cancel.",
   "dnd_zone_disabled_instruction": "This list cannot be reordered by dragging.",
-
   "hero_panel_participating": "Participating",
   "hero_panel_overtime_label": "Overtime",
   "hero_panel_retreat_label": "Retreat threshold",
@@ -90,7 +86,6 @@
   "note_inert_helm": "The helm has no effect for {hero}.",
   "note_herb_locked": "This herb is locked.",
   "note_rune_stones": "Rolls one large black die instead of the hero's own dice.",
-
   "item_helm": "Helm",
   "item_helm_toggle": "Toggle helm",
   "item_rune_stones": "Rune stones",
@@ -101,7 +96,6 @@
   "item_uses_cycle": "{item}: {count} of {max} uses - tap to cycle",
   "item_lock": "Lock {item}",
   "item_unlock": "Unlock {item}",
-
   "herb_slot_plus3": "+3 herb",
   "herb_slot_plus4": "+4 herb",
   "herb_slot_unassigned": "Not assigned",
@@ -109,12 +103,10 @@
   "herb_slot_held_by": "Held by {hero}",
   "herb_slot_take": "Give to {hero}",
   "herb_two_note": "Only one herb may be eaten per round.",
-
   "modifier_strength_label": "Strength bonus, this round only",
   "modifier_willpower_label": "Willpower bonus, this round only",
   "modifier_help_label": "Explain the per-round modifier",
   "modifier_help_text": "A modifier applies only to the current round; it is not saved onto the permanent value and resets to zero once the round ends.",
-
   "creature_panel_preset_label": "Preset",
   "creature_preset_custom": "Custom",
   "creature_preset_gor": "Gor",
@@ -133,13 +125,11 @@
   "creature_panel_dice_none": "no field on the display",
   "die_d6": "d6",
   "die_black": "large black die",
-
   "group_panel_allies_heading": "Allies",
   "ally_thorald": "Prince Thorald",
   "ally_dwarves": "Shield dwarves",
   "group_panel_player_count_label": "Player count",
   "group_panel_player_count_auto": "Automatic (participating heroes)",
-
   "settings_difficulty_label": "Difficulty",
   "difficulty_easy": "Easy",
   "difficulty_normal": "Normal",
@@ -171,5 +161,25 @@
   "theme_light": "Light",
   "theme_dark": "Dark",
   "theme_system": "System",
-  "settings_text_size_label": "Text size"
+  "settings_text_size_label": "Text size",
+  "round_sheet_head_summary": "Round {round} - {count} heroes",
+  "round_sheet_round_label": "Round",
+  "round_sheet_participating_heading": "Taking part",
+  "round_sheet_leave_action": "Leave",
+  "round_sheet_withdraw_action": "Withdraw",
+  "round_sheet_die_train_wait_label": "Wait for each die",
+  "round_sheet_not_started": "...",
+  "round_sheet_rolling_next": "- rolling next -",
+  "round_sheet_next": "Next",
+  "round_sheet_apply": "Apply",
+  "round_sheet_archer_continue": "Roll again",
+  "round_sheet_archer_stop": "Stop",
+  "round_sheet_foot_heroes": "heroes {value}",
+  "round_sheet_foot_creature": "creature {value}",
+  "round_sheet_rules_remark_brew": "By the rules the brew is drunk before the dice.",
+  "round_sheet_view_game_values": "Game values",
+  "round_sheet_view_next_step": "Next step",
+  "round_sheet_row_resolved_announcement": "{hero} resolved",
+  "round_sheet_left_status": "left",
+  "round_sheet_withdrawn_status": "withdrawn"
 }
