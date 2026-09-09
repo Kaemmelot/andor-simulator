@@ -204,15 +204,19 @@
   // -------------------------------------------------------------------------
 
   function updateHeroes(updater: (heroes: HeroState[]) => HeroState[]): void {
-    appState?.editBattleState((s) => ({ ...s, heroes: updater(s.heroes) }));
+    appState?.editBattleState((s) => ({ ...s, heroes: updater(s.heroes) }), { configEvent: true });
   }
 
   function reorderHeroes(order: HeroKind[]): void {
-    appState?.editBattleState((s) => ({ ...s, heroes: reorderHeroesByKind(s.heroes, order) }));
+    appState?.editBattleState((s) => ({ ...s, heroes: reorderHeroesByKind(s.heroes, order) }), {
+      configEvent: true,
+    });
   }
 
   function updateCreature(updater: (creature: CreatureState) => CreatureState): void {
-    appState?.editBattleState((s) => ({ ...s, creature: updater(s.creature) }));
+    appState?.editBattleState((s) => ({ ...s, creature: updater(s.creature) }), {
+      configEvent: true,
+    });
   }
 
   function updateAllies(
@@ -221,7 +225,9 @@
       dwarves: boolean;
     },
   ): void {
-    appState?.editBattleState((s) => ({ ...s, allies: updater(s.allies) }));
+    appState?.editBattleState((s) => ({ ...s, allies: updater(s.allies) }), {
+      configEvent: true,
+    });
   }
 
   /** Difficulty and player count both re-fill the creature's preset-derived fields (spec §13.5) —
@@ -433,8 +439,13 @@
           initialSteps={requestedSheetSteps}
           initialHeadExpanded={sheetHeadOpen}
           battleState={state.battleState}
+          snapshots={state.snapshots}
+          marginalNotes={state.marginalNotes}
+          finishedFightAutosaveId={state.finishedFightAutosaveId}
           onStep={(answer, at) => state.step(answer, at)}
           onEditBattleState={(updater) => state.editBattleState(updater)}
+          onStepBack={() => state.stepBack()}
+          onNameFight={(name) => void state.nameFinishedFight(name)}
         />
       {:else}
         <HeroRoster

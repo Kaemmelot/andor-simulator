@@ -70,6 +70,7 @@ export function makeLiveRecord(overrides: Partial<LiveRecord> = {}): LiveRecord 
     decisionLog: [],
     winChanceTrace: [],
     aggregate: null,
+    marginalNotes: [],
     ...overrides,
   };
 }

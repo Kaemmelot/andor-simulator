@@ -199,5 +199,16 @@
   "round_sheet_head_overtime_paid": "Überstunde bezahlt",
   "round_sheet_head_modifier": "Bonus diese Runde: Willenskraft {willpower}, Stärke {strength}",
   "round_sheet_row_select": "Zeile von {hero} zur aktuellen machen",
-  "round_sheet_applied_round": "übernommen"
+  "round_sheet_applied_round": "übernommen",
+  "round_sheet_step_back": "Eine Runde zurück",
+  "round_sheet_log_heading": "Verlauf der Runden",
+  "round_sheet_log_round_summary": "Runde {round} - Helden {heroes}, Kreatur {creature}",
+  "round_sheet_marginal_rewind": "Hierher zurückgesprungen",
+  "round_sheet_marginal_config": "Konfiguration diese Runde geändert",
+  "outcome_block_hero_knocked_out": "kampfunfähig - Willenskraft {willpower}, Stärke {strength}",
+  "outcome_block_hero_final": "Willenskraft {willpower}, Stärke {strength}",
+  "outcome_block_hours_line": "Stunden bezahlt: {hours} - Überstunden: {overtime}",
+  "outcome_block_name_label": "Name",
+  "outcome_block_name_action": "Kampf benennen",
+  "outcome_block_named_confirmation": "Gespeichert als \"{name}\""
 }

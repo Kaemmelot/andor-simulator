@@ -29,6 +29,7 @@ import {
   type BattleMode,
   type HistoryEntry,
   type LiveRecord,
+  type MarginalNote,
   type RunRecord,
   type SettingKey,
   type StoredAggregate,
@@ -66,6 +67,9 @@ export interface AppState {
   readonly pendingAnswers: LogEntry[];
   readonly decisionLog: LogEntry[];
   readonly winChanceTrace: TracePoint[];
+  /** Rewinds and mid-round config edits (spec §10.12, ticket 17), rendered as marginal lines
+   *  inside whichever round they happened in. */
+  readonly marginalNotes: MarginalNote[];
   readonly aggregate: StoredAggregate | null;
   readonly lastRun: RunRecord | null;
   /** `odds`'s working document (spec §14.1) — the round-0 snapshot, or `battleState` itself while
@@ -85,14 +89,28 @@ export interface AppState {
   /** `false` when IndexedDB could not be opened and the session is running on an in-memory store
    *  (spec §14.10): everything works, nothing survives a reload, and the UI has to say so. */
   readonly storageAvailable: boolean;
+  /** The `history` id of the autosave `#autosaveOnBattleEnd` just wrote (spec §14.7's second
+   *  trigger); `null` once anything else has mutated the session, or before any battle has ended.
+   *  What `nameFinishedFight` promotes. */
+  readonly finishedFightAutosaveId: number | null;
 
   setMode(mode: BattleMode): void;
   /** Edits `configState` in place (spec §14.1's "editing in `odds` at round 0 edits the live state
    *  directly", generalised to "whichever object is currently the round-0 document"). */
   editConfig(updater: (state: BattleState) => BattleState): void;
   /** Edits the live, mid-fight `battleState` (round-sheet edits in `play` / `autopilot`); falls
-   *  back to `editConfig` in `odds`, which has no separate mid-fight document. */
-  editBattleState(updater: (state: BattleState) => BattleState): void;
+   *  back to `editConfig` in `odds`, which has no separate mid-fight document.
+   *
+   *  `configEvent: true` (spec §10.4, §10.12) marks this as a config event — a temporary modifier,
+   *  an edit to willpower/strength/hours/participation, or an item's remaining uses, as opposed to
+   *  the round sheet's own raw-field edits (the round number, the die train toggle, a die
+   *  override) which are not decisions and never marginal lines. Recorded only once the fight has
+   *  actually started (round > 0 or a round already in progress) — editing round-0 configuration
+   *  is ordinary setup, not a correction worth annotating. */
+  editBattleState(
+    updater: (state: BattleState) => BattleState,
+    options?: { configEvent?: boolean },
+  ): void;
   /** Advances the round by one decision, human-driven. Throws in `odds`, which never steps.
    *
    *  `at`, given, re-answers a decision already answered earlier in the round currently in
@@ -107,6 +125,17 @@ export interface AppState {
   /** Plays the current round to its end, auto-answering every decision with the auto-policy.
    *  Valid only in `autopilot`. */
   autopilotStep(): StepResult;
+  /** Step back a round, unbounded (spec §10.10, ticket 17): pops the last round-boundary
+   *  snapshot and restores it as the live state, discarding whatever the round being stepped
+   *  back out of had done. The round snapshots are the ring — there is no separate bound. A
+   *  no-op at round 0, where there is nothing to step back to. Records a `'rewind'` marginal note
+   *  on the round it reopens, so the log states the rewind rather than presenting the missing
+   *  round as if it had never been played. Valid only in `play` and `autopilot`. */
+  stepBack(): void;
+  /** Promotes the autosave `finishedFightAutosaveId` points at (spec §10.13, §14.7) — a rename,
+   *  not a second entry. No-op once nothing is pointed at (the id is cleared by any further
+   *  mutation). */
+  nameFinishedFight(name: string): Promise<void>;
   /** Draws a fresh run seed and starts a manual run (spec §11.7, §12.1) — the only user action
    *  that ever draws one mid-session. No-op while `hasBlockingError`. */
   runManual(): void;
@@ -139,6 +168,7 @@ function makeLiveRecordShape(source: {
   decisionLog: LogEntry[];
   winChanceTrace: TracePoint[];
   aggregate: StoredAggregate | null;
+  marginalNotes: MarginalNote[];
 }): LiveRecord {
   return {
     appVersion: APP_VERSION,
@@ -149,6 +179,7 @@ function makeLiveRecordShape(source: {
     decisionLog: source.decisionLog,
     winChanceTrace: source.winChanceTrace,
     aggregate: source.aggregate,
+    marginalNotes: source.marginalNotes,
   };
 }
 
@@ -183,6 +214,7 @@ class AppStateImpl implements AppState {
   #pendingAnswers = $state.raw<LogEntry[]>([]);
   #decisionLog = $state.raw<LogEntry[]>([]);
   #winChanceTrace = $state.raw<TracePoint[]>([]);
+  #marginalNotes = $state.raw<MarginalNote[]>([]);
   #aggregate = $state.raw<StoredAggregate | null>(null);
   #lastRun = $state.raw<RunRecord | null>(null);
   #settings = $state.raw<Settings>(DEFAULT_SETTINGS);
@@ -193,6 +225,7 @@ class AppStateImpl implements AppState {
   #lastError = $state.raw<WorkerError | null>(null);
   #readOnly = $state(false);
   #storageAvailable = $state(true);
+  #lastAutosaveId = $state.raw<number | null>(null);
 
   #currentDecisionPoint: DecisionPoint | null = null;
   #outgoingLiveDraft: Omit<HistoryEntry, 'id'> | null = null;
@@ -245,6 +278,9 @@ class AppStateImpl implements AppState {
   get winChanceTrace(): TracePoint[] {
     return this.#winChanceTrace;
   }
+  get marginalNotes(): MarginalNote[] {
+    return this.#marginalNotes;
+  }
   get aggregate(): StoredAggregate | null {
     return this.#aggregate;
   }
@@ -282,6 +318,9 @@ class AppStateImpl implements AppState {
   get storageAvailable(): boolean {
     return this.#storageAvailable;
   }
+  get finishedFightAutosaveId(): number | null {
+    return this.#lastAutosaveId;
+  }
 
   #runSourceState(): BattleState {
     return this.#mode === 'odds' ? this.configState : this.#battleState;
@@ -297,8 +336,10 @@ class AppStateImpl implements AppState {
     this.#pendingAnswers = record.pendingAnswers;
     this.#decisionLog = record.decisionLog;
     this.#winChanceTrace = record.winChanceTrace;
+    this.#marginalNotes = record.marginalNotes;
     this.#aggregate = record.aggregate;
     this.#currentDecisionPoint = resumeDecisionPoint(record.state);
+    this.#lastAutosaveId = null;
   }
 
   // -------------------------------------------------------------------------
@@ -386,12 +427,17 @@ class AppStateImpl implements AppState {
     this.#run = EMPTY_RUN;
   }
 
-  /** One invalidation rule, stated once (spec §11.8): every mutating entry point ends here. */
+  /** One invalidation rule, stated once (spec §11.8): every mutating entry point ends here.
+   *  `#lastAutosaveId` is cleared here too — "Name this fight" only promotes the autosave a
+   *  battle's own end just wrote (spec §10.13), never one left over from before some other
+   *  mutation happened. `step()`/`autopilotStep()` call `#autosaveOnBattleEnd()` *after* this, so
+   *  the id it sets survives. */
   #afterMutation(): void {
     this.#markAggregateStale();
     this.#writeLiveDoc();
     this.#supersedeCurrentRun();
     this.#scheduleDebounce();
+    this.#lastAutosaveId = null;
   }
 
   // Backgrounding deliberately does *not* cancel (spec §11.8): there is no `visibilitychange` /
@@ -461,12 +507,25 @@ class AppStateImpl implements AppState {
     this.#afterMutation();
   }
 
-  editBattleState(updater: (state: BattleState) => BattleState): void {
+  editBattleState(
+    updater: (state: BattleState) => BattleState,
+    options?: { configEvent?: boolean },
+  ): void {
     if (this.#mode === 'odds') {
       this.editConfig(updater);
       return;
     }
     this.#beforeMutate();
+    const fightStarted = this.#battleState.round > 0 || this.#battleState.roundAnswers.length > 0;
+    if (options?.configEvent && fightStarted) {
+      // Whichever round is in progress (if `roundAnswers` is non-empty, that round has not yet
+      // committed and `round` still names the *previous* one) or about to start.
+      const round =
+        this.#battleState.roundAnswers.length > 0
+          ? this.#battleState.round + 1
+          : this.#battleState.round;
+      this.#marginalNotes = [...this.#marginalNotes, { round, kind: 'config', at: this.#now() }];
+    }
     this.#battleState = updater(this.#battleState);
     this.#afterMutation();
   }
@@ -520,11 +579,9 @@ class AppStateImpl implements AppState {
     if (result.kind !== 'awaiting') {
       this.#decisionLog = result.state.log;
       this.#pendingAnswers = [];
-      if (result.kind === 'done') this.#autosaveOnBattleEnd();
     }
 
-    this.#afterMutation();
-    return result;
+    return this.#finishStep(result);
   }
 
   autopilotStep(): StepResult {
@@ -544,15 +601,61 @@ class AppStateImpl implements AppState {
     this.#currentDecisionPoint = null;
     this.#decisionLog = result.state.log;
     this.#pendingAnswers = [];
+
+    return this.#finishStep(result);
+  }
+
+  /** The tail `step()` and `autopilotStep()` share (spec §14.7's second autosave trigger):
+   *  invalidate, then — only *after* that invalidation, which clears `#lastAutosaveId` as part
+   *  of its general sweep (spec §11.8) — autosave a battle that just ended, so the id it sets is
+   *  the one still standing once this call returns. */
+  #finishStep(result: StepResult): StepResult {
+    this.#afterMutation();
     if (result.kind === 'done') this.#autosaveOnBattleEnd();
+    return result;
+  }
+
+  /** Step back a round, unbounded (spec §10.10, ticket 17). A no-op at round 0 — nothing to step
+   *  back to — rather than throwing, so a caller need not special-case the very first round. */
+  stepBack(): void {
+    if (this.#mode === 'odds') {
+      throw new Error('state: stepBack() is not valid in odds mode — odds has no rounds');
+    }
+    if (this.#snapshots.length === 0) return;
+    this.#beforeMutate();
+
+    const restored = this.#snapshots[this.#snapshots.length - 1]!;
+    const reopenedRound = restored.round + 1;
+    this.#snapshots = this.#snapshots.slice(0, -1);
+    this.#battleState = restored;
+    this.#currentDecisionPoint = null;
+    this.#pendingAnswers = [];
+    this.#decisionLog = restored.log;
+    this.#marginalNotes = [
+      ...this.#marginalNotes,
+      { round: reopenedRound, kind: 'rewind', at: this.#now() },
+    ];
 
     this.#afterMutation();
-    return result;
   }
 
   #autosaveOnBattleEnd(): void {
     const draft = this.#buildHistoryDraft('auto', null);
-    this.#storage.history.save(draft).catch(() => {});
+    this.#storage.history
+      .save(draft)
+      .then((id) => {
+        this.#lastAutosaveId = id;
+      })
+      .catch(() => {});
+  }
+
+  /** Promotes the battle-end autosave to a named entry (spec §10.13) — a rename, exactly
+   *  `renameHistoryEntry`'s own "nothing else changes" (spec §14.7), never a second entry. */
+  async nameFinishedFight(name: string): Promise<void> {
+    const id = this.#lastAutosaveId;
+    if (id === null) return;
+    await this.#storage.history.rename(id, name);
+    this.#lastAutosaveId = null;
   }
 
   // -------------------------------------------------------------------------
@@ -792,6 +895,7 @@ export async function createAppState(options: AppStateOptions = {}): Promise<App
     decisionLog: [],
     winChanceTrace: [],
     aggregate: null,
+    marginalNotes: [],
   };
 
   return new AppStateImpl({

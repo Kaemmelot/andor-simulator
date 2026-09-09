@@ -24,6 +24,7 @@ export type {
   BattleMode,
   HistoryEntry,
   LiveRecord,
+  MarginalNote,
   RunRecord,
   SettingKey,
   StoredAggregate,

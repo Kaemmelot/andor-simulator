@@ -79,6 +79,8 @@ describe('loadHistoryEntry', () => {
     expect(record.winChanceTrace).toEqual([]);
     expect(record.aggregate).toBeNull();
     expect(record.run).toBeNull();
+    // `marginalNotes` (ticket 17) is exactly this kind of later-ticket field.
+    expect(record.marginalNotes).toEqual([]);
   });
 });
 

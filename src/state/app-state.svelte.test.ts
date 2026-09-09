@@ -178,6 +178,7 @@ describe('createAppState', () => {
       decisionLog: [],
       winChanceTrace: [],
       aggregate: null,
+      marginalNotes: [],
     };
     storage.live.write(existing);
     const fakeWorker = makeFakeWorker();
@@ -401,6 +402,7 @@ describe('view versus adopt (spec §14.2)', () => {
       decisionLog: [],
       winChanceTrace: [],
       aggregate: null,
+      marginalNotes: [],
       savedAt: 1,
       name: 'saved fight',
       origin: 'manual',
@@ -429,6 +431,7 @@ describe('view versus adopt (spec §14.2)', () => {
       decisionLog: [],
       winChanceTrace: [],
       aggregate: null,
+      marginalNotes: [],
       savedAt: 1,
       name: 'saved fight',
       origin: 'manual',
@@ -461,6 +464,7 @@ describe('view versus adopt (spec §14.2)', () => {
       decisionLog: [],
       winChanceTrace: [],
       aggregate: null,
+      marginalNotes: [],
       savedAt: 1,
       name: null,
       origin: 'auto',
@@ -578,6 +582,131 @@ describe('stepping (spec §5.4, §14.7)', () => {
     const result = appState.autopilotStep();
     expect(result.kind === 'ready' || result.kind === 'done').toBe(true);
     expect(appState.snapshots).toContain(before);
+  });
+});
+
+describe('step back (spec §10.10, ticket 17)', () => {
+  it('is a no-op at round 0 — nothing to step back to', async () => {
+    const { appState } = await setup();
+    appState.setMode('play');
+    appState.stepBack();
+    expect(appState.battleState.round).toBe(0);
+    expect(appState.marginalNotes).toEqual([]);
+  });
+
+  it('throws in odds — odds has no rounds', async () => {
+    const { appState } = await setup();
+    expect(() => appState.stepBack()).toThrow();
+  });
+
+  it('restores the previous round-boundary snapshot, unbounded, and records a rewind marginal note', async () => {
+    const { appState } = await setup();
+    // The default gor is weak enough to die in round 1 against the auto-policy; this test needs
+    // at least two rounds played, so give it enough health to survive the first.
+    appState.editConfig((s) => ({
+      ...s,
+      creature: { ...s.creature, health: { unit: 'willpower', current: 999 } },
+    }));
+    appState.setMode('play');
+
+    let result = appState.step();
+    while (result.kind === 'awaiting') {
+      result = appState.step(policy(result.at, result.state));
+    }
+    const roundOneEnd = appState.battleState;
+    expect(roundOneEnd.round).toBe(1);
+
+    result = appState.step();
+    while (result.kind === 'awaiting') {
+      result = appState.step(policy(result.at, result.state));
+    }
+    expect(appState.battleState.round).toBe(2);
+    expect(appState.snapshots).toHaveLength(2);
+
+    appState.stepBack();
+    expect(appState.battleState.round).toBe(1);
+    expect(appState.battleState).toEqual(roundOneEnd);
+    expect(appState.snapshots).toHaveLength(1);
+    expect(appState.marginalNotes).toEqual([{ round: 2, kind: 'rewind', at: expect.any(Number) }]);
+
+    // Unbounded: stepping back again reaches round 0, the round snapshots being the whole ring.
+    appState.stepBack();
+    expect(appState.battleState.round).toBe(0);
+    expect(appState.snapshots).toHaveLength(0);
+  });
+});
+
+describe('config events (spec §10.4, §10.12, ticket 17)', () => {
+  it('records a marginal note only once the fight has started, and only when marked as a config event', async () => {
+    const { appState } = await setup();
+    appState.setMode('play');
+
+    // Round 0: editing here is ordinary setup, not a correction.
+    appState.editBattleState((s) => ({ ...s, dieTrainWaits: true }), { configEvent: true });
+    expect(appState.marginalNotes).toEqual([]);
+
+    let result = appState.step();
+    while (result.kind === 'awaiting') {
+      result = appState.step(policy(result.at, result.state));
+    }
+    expect(appState.battleState.round).toBe(1);
+
+    // Mid-fight, unmarked: the round sheet's own raw-field edits (the round number, the die
+    // train toggle, a die override) are not config events and stay silent.
+    appState.editBattleState((s) => ({ ...s, dieTrainWaits: false }));
+    expect(appState.marginalNotes).toEqual([]);
+
+    // Mid-fight, marked: a hero panel edit lands as a marginal line on the round in progress.
+    appState.editBattleState(
+      (s) => ({ ...s, heroes: s.heroes.map((h) => ({ ...h, strength: h.strength + 1 })) }),
+      { configEvent: true },
+    );
+    expect(appState.marginalNotes).toEqual([{ round: 1, kind: 'config', at: expect.any(Number) }]);
+  });
+});
+
+describe('the battle-end autosave and naming it (spec §10.13, §14.7, ticket 17)', () => {
+  it('autosaves the moment the battle ends and exposes the entry for "Name this fight" to promote', async () => {
+    const { appState, storage } = await setup();
+    appState.setMode('autopilot');
+
+    let result = appState.autopilotStep();
+    for (let guard = 0; guard < 200 && result.kind !== 'done'; guard += 1) {
+      result = appState.autopilotStep();
+    }
+    expect(result.kind).toBe('done');
+
+    // `#autosaveOnBattleEnd` fires the save and picks up its id asynchronously; let that
+    // microtask settle before reading `finishedFightAutosaveId`.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const id = appState.finishedFightAutosaveId;
+    expect(id).not.toBeNull();
+    const saved = await storage.history.get(id!);
+    expect(saved?.record.origin).toBe('auto');
+    expect(saved?.record.name).toBeNull();
+
+    await appState.nameFinishedFight('the gor at the bridge');
+    expect(appState.finishedFightAutosaveId).toBeNull();
+    const renamed = await storage.history.get(id!);
+    expect(renamed?.record.name).toBe('the gor at the bridge');
+    // Promotion is the same entry renamed, not a second one.
+    expect((await storage.history.list()).filter((e) => e.record.origin === 'auto')).toHaveLength(
+      1,
+    );
+  });
+
+  it('clears the pointer once anything else mutates the session', async () => {
+    const { appState } = await setup();
+    appState.setMode('autopilot');
+    let result = appState.autopilotStep();
+    for (let guard = 0; guard < 200 && result.kind !== 'done'; guard += 1) {
+      result = appState.autopilotStep();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(appState.finishedFightAutosaveId).not.toBeNull();
+
+    appState.setMode('odds');
+    expect(appState.finishedFightAutosaveId).toBeNull();
   });
 });
 

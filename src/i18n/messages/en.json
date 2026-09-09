@@ -199,5 +199,16 @@
   "round_sheet_head_overtime_paid": "overtime paid",
   "round_sheet_head_modifier": "Bonus this round: willpower {willpower}, strength {strength}",
   "round_sheet_row_select": "Make {hero}'s row the current one",
-  "round_sheet_applied_round": "applied"
+  "round_sheet_applied_round": "applied",
+  "round_sheet_step_back": "Step back a round",
+  "round_sheet_log_heading": "Log",
+  "round_sheet_log_round_summary": "Round {round} - heroes {heroes}, creature {creature}",
+  "round_sheet_marginal_rewind": "Stepped back to here",
+  "round_sheet_marginal_config": "Configuration changed this round",
+  "outcome_block_hero_knocked_out": "knocked out - willpower {willpower}, strength {strength}",
+  "outcome_block_hero_final": "willpower {willpower}, strength {strength}",
+  "outcome_block_hours_line": "Hours spent: {hours} - overtime: {overtime}",
+  "outcome_block_name_label": "Name",
+  "outcome_block_name_action": "Name this fight",
+  "outcome_block_named_confirmation": "Saved as \"{name}\""
 }

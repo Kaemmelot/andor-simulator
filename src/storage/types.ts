@@ -9,6 +9,20 @@ import type { DoneReason, Stopping } from '../protocol';
 
 export type BattleMode = 'odds' | 'autopilot' | 'play';
 
+/**
+ * A marginal line (ticket 17, spec §10.12): a rewind or a mid-round config edit, attached to
+ * whichever round it happened in rather than described by a `LogEntry` — neither is a decision
+ * point, and `LogEntry` is decision-point-shaped (`battle.ts`'s own note on `roundDieOverrides`
+ * resetting). `kind: 'rewind'`'s `round` is the round `stepBack()` reopened, matching spec §10.10's
+ * "reopens that round's sheet"; `kind: 'config'`'s `round` is whichever round was in progress (or
+ * about to start) when the edit landed.
+ */
+export interface MarginalNote {
+  round: number;
+  kind: 'rewind' | 'config';
+  at: number;
+}
+
 /** One win-chance reading per round, spec §8.7. */
 export interface TracePoint {
   round: number;
@@ -53,13 +67,14 @@ export interface RunRecord {
 }
 
 /**
- * The `live` store's single record — exactly the eight fields spec §14.3 lists for it: "carries
- * `BattleState`, the snapshot list, this round's answers, the decision log, the win-chance trace,
- * the last aggregate, the current mode, and `appVersion`". Listed explicitly, not derived from
- * `HistoryEntry` by omission — `HistoryEntry` also carries `run`, which §14.3 does not list here
- * (a `RunRecord` describes a *finished* run's provenance; the live document is mid-fight), and
- * deriving by `Omit` would silently let a future `HistoryEntry`-only field leak into the live
- * record.
+ * The `live` store's single record — spec §14.3's eight fields ("carries `BattleState`, the
+ * snapshot list, this round's answers, the decision log, the win-chance trace, the last
+ * aggregate, the current mode, and `appVersion`"), plus `marginalNotes` (ticket 17), which the
+ * round log needs surviving a reload exactly like `decisionLog` does. Listed explicitly, not
+ * derived from `HistoryEntry` by omission — `HistoryEntry` also carries `run`, which §14.3 does
+ * not list here (a `RunRecord` describes a *finished* run's provenance; the live document is
+ * mid-fight), and deriving by `Omit` would silently let a future `HistoryEntry`-only field leak
+ * into the live record.
  */
 export interface LiveRecord {
   /** The version that last wrote this record (spec §14.5) — "last written by". */
@@ -77,6 +92,8 @@ export interface LiveRecord {
   winChanceTrace: TracePoint[];
   /** `null` IS staleness `'absent'` (spec §14.4). */
   aggregate: StoredAggregate | null;
+  /** Rewinds and mid-round config edits (spec §10.12); `[]` for `'odds'`. */
+  marginalNotes: MarginalNote[];
 }
 
 /**

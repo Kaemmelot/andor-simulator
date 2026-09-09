@@ -37,6 +37,7 @@ import {
   type DieOverride,
   type HeroKind,
   type HeroState,
+  type LogEntry,
   type RoundProgress,
   step as engineStep,
 } from '../engine';
@@ -387,4 +388,93 @@ export function chooseDie(
   value: number,
 ): (DieOverride | null)[] {
   return withDieOverride(battleState, drawIndex, value === natural ? null : value, natural);
+}
+
+// ---------------------------------------------------------------------------
+// The log is the sheets (ticket 17, spec §10.12)
+// ---------------------------------------------------------------------------
+
+/** A round the engine has already committed, reconstructed rather than held on screen —
+ *  `RoundSheet.svelte`'s own `submit()` builds one directly from a `StepResult` for the round it
+ *  just finished; `frozenRoundFrom` below rebuilds the same shape for any *earlier* round from the
+ *  log alone, which is what makes the log a list of these rather than a second rendering. */
+export interface FrozenRound {
+  round: number;
+  rows: RoundSheetHeroRow[];
+  progress: RoundProgress;
+  memory: SheetMemory;
+  /** That round's starting roster — the head reads participation and hours off it. */
+  heroes: HeroState[];
+}
+
+/** Recovers the `Answer[]` a past round was actually resolved with, from the battle's own
+ *  permanent `log` (spec §5.8) — a `LogEntry` already carries every field an `Answer` does bar
+ *  the name (`answer` in place of `value`), so no replay is needed to get here, only a filter. */
+export function answersForRound(log: readonly LogEntry[], round: number): Answer[] {
+  return log
+    .filter((entry) => entry.round === round)
+    .map(
+      (entry) =>
+        ({
+          id: entry.id,
+          value: entry.answer,
+          answerer: entry.answerer,
+          rationale: entry.rationale,
+        }) as Answer,
+    );
+}
+
+/**
+ * Rebuilds an already-committed round's sheet from `startState` — the round-boundary snapshot
+ * taken right before it began (`AppState.snapshots`) — and its own slice of the permanent log,
+ * by replaying it through the engine exactly as `AppState.step` does one answer at a time. This
+ * is the entire mechanism behind "no second rendering" (spec §10.12): a past round's rows, foot
+ * and head all come from the same `buildRows`/`sheetMemoryFromAnswers` the live sheet uses,
+ * never a separately maintained summary.
+ */
+export function frozenRoundFrom(
+  startState: BattleState,
+  round: number,
+  log: readonly LogEntry[],
+): FrozenRound {
+  const answers = answersForRound(log, round);
+  let result = engineStep(startState);
+  for (const answer of answers) {
+    if (result.kind !== 'awaiting') break;
+    result = engineStep(result.state, answer);
+  }
+  if (result.kind === 'awaiting') {
+    throw new Error(`round-sheet: round ${round} did not resolve from its own logged answers`);
+  }
+  const memory = sheetMemoryFromAnswers({ ...startState, roundAnswers: answers });
+  return {
+    round,
+    rows: buildRows(
+      startState.heroes,
+      result.roundProgress,
+      null,
+      memory.leftHeroes,
+      memory.withdrawnHeroes,
+    ),
+    progress: result.roundProgress,
+    memory,
+    heroes: startState.heroes,
+  };
+}
+
+/**
+ * Which round numbers belong in the log right now (spec §10.12): every round the engine has
+ * committed, except one still being held on screen awaiting `Apply` — that one is still "the
+ * current sheet", not yet history. Once the battle has ended there is no such holdout (spec
+ * §10.13: the outcome block takes the current-sheet slot instead), so the just-finished round
+ * joins the log immediately. Descending — the most recently applied round sits right below the
+ * current sheet, the oldest at the foot — so reviewing what just happened never means scrolling
+ * past the whole fight first.
+ */
+export function completedRoundNumbers(battleState: BattleState, awaitingApply: boolean): number[] {
+  const through =
+    battleState.outcome !== null || !awaitingApply ? battleState.round : battleState.round - 1;
+  const rounds: number[] = [];
+  for (let round = through; round >= 1; round -= 1) rounds.push(round);
+  return rounds;
 }

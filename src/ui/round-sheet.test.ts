@@ -12,11 +12,14 @@ import {
 import { createDefaultBattleState } from '../state';
 import {
   activeRowHero,
+  answersForRound,
   buildRows,
   committedHeroesValue,
+  completedRoundNumbers,
   defaultAnswerFor,
   dieTrainReveal,
   findAnswerIndex,
+  frozenRoundFrom,
   creatureRowValue,
   heroRowValue,
   isBlocking,
@@ -697,5 +700,63 @@ describe('withDieOverride (spec §10.4)', () => {
       { value: 4, replacedValue: 1 },
       { value: 6, replacedValue: 3 },
     ]);
+  });
+});
+
+/** Plays one round to its end with `play`'s own fixed defaults (mirrors `RoundSheet.svelte`'s
+ *  `pump()`), so a test can produce a real committed round without reaching past `round-sheet.ts`
+ *  for `policy` (`ui` may not import it, spec §2.3). `makeState`'s default two-hero party has no
+ *  archer and no items, so nothing here ever hits `DP-ARCHER-STOP`, the one id `defaultAnswerFor`
+ *  refuses to answer. */
+function playRoundToEnd(state: BattleState) {
+  let result = step(state);
+  while (result.kind === 'awaiting') {
+    result = step(result.state, defaultAnswerFor(result.at));
+  }
+  return result;
+}
+
+describe('answersForRound and frozenRoundFrom (spec §10.12, ticket 17)', () => {
+  it('rebuilds an earlier round from the permanent log alone, matching what it produced live', () => {
+    // The default gor is weak enough to die in round 1 under `defaultAnswerFor`'s own answers;
+    // this test needs at least two rounds played, so give it enough health to survive the first.
+    const base = makeState();
+    const round0: BattleState = {
+      ...base,
+      creature: { ...base.creature, health: { unit: 'willpower', current: 999 } },
+    };
+    // `playRoundToEnd`'s own `while` loop already proves its return excludes `'awaiting'` — TS
+    // narrows this for us, so `.state`/`.roundProgress` are reachable with no further check.
+    const round1 = playRoundToEnd(round0);
+    const round2 = playRoundToEnd(round1.state);
+
+    const rebuilt = frozenRoundFrom(round0, 1, round2.state.log);
+
+    expect(rebuilt.round).toBe(1);
+    expect(rebuilt.progress).toEqual(round1.roundProgress);
+    expect(rebuilt.heroes).toBe(round0.heroes);
+    expect(answersForRound(round2.state.log, 1).length).toBeGreaterThan(0);
+    expect(answersForRound(round2.state.log, 2).length).toBeGreaterThan(0);
+  });
+
+  it('throws when the log does not carry enough answers to finish the round', () => {
+    expect(() => frozenRoundFrom(makeState(), 1, [])).toThrow();
+  });
+});
+
+describe('completedRoundNumbers (spec §10.12, ticket 17)', () => {
+  it('is empty before any round has committed', () => {
+    expect(completedRoundNumbers(makeState(), false)).toEqual([]);
+  });
+
+  it('excludes a round still awaiting Apply, descending otherwise', () => {
+    const state = { ...makeState(), round: 3 };
+    expect(completedRoundNumbers(state, true)).toEqual([2, 1]);
+    expect(completedRoundNumbers(state, false)).toEqual([3, 2, 1]);
+  });
+
+  it('includes the final round once the battle has an outcome, even while "awaiting apply"', () => {
+    const state = { ...makeState(), round: 3, outcome: 'creature-defeated' as const };
+    expect(completedRoundNumbers(state, true)).toEqual([3, 2, 1]);
   });
 });

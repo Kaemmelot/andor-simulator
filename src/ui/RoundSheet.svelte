@@ -13,17 +13,21 @@
     type WizardFlipValue,
   } from '../engine';
   import { heroLabel, m } from '../i18n';
+  import type { MarginalNote } from '../state';
   import { HERO_EMOJI, PANEL_EMOJI } from './emoji';
   import NumberField from './NumberField.svelte';
+  import OutcomeBlock from './OutcomeBlock.svelte';
   import {
     activeRowHero,
     buildRows,
     chooseDie,
     committedHeroesValue,
+    completedRoundNumbers,
     creatureRowValue,
     defaultAnswerFor,
     dieTrainReveal,
     findAnswerIndex,
+    frozenRoundFrom,
     heroRowValue,
     isBlocking,
     legalDieValues,
@@ -31,8 +35,8 @@
     rewindIndexForRow,
     sheetMemoryFromAnswers,
     type DieTrainDie,
+    type FrozenRound,
     type RoundSheetHeroRow,
-    type SheetMemory,
   } from './round-sheet';
 
   /**
@@ -46,12 +50,23 @@
    */
   let {
     battleState,
+    snapshots,
+    marginalNotes,
     onStep,
     onEditBattleState,
+    onStepBack,
+    onNameFight,
+    finishedFightAutosaveId,
     initialSteps = 0,
     initialHeadExpanded = false,
   }: {
     battleState: BattleState;
+    /** Per round-boundary (`AppState.snapshots`) — what lets the log (spec §10.12) rebuild any
+     *  earlier round from `battleState.log` alone, without a second rendering held in memory. */
+    snapshots: BattleState[];
+    /** Rewinds and mid-round config edits (spec §10.12), rendered as marginal lines inside
+     *  whichever round they happened in. */
+    marginalNotes: MarginalNote[];
     /** `at`, given, re-answers an earlier decision this round instead of the pending one (spec
      *  §10.3/§10.4's within-round replay) — `AppState.step`'s own `at` parameter, passed through
      *  unchanged. */
@@ -60,6 +75,13 @@
      *  ahead of the app) and the die train's per-battle waiting toggle. Neither is a decision
      *  point, so neither goes through `onStep`. */
     onEditBattleState: (updater: (state: BattleState) => BattleState) => void;
+    /** Step back a round, unbounded (spec §10.10). */
+    onStepBack: () => void;
+    /** Promotes the battle-end autosave to a named entry (spec §10.13). */
+    onNameFight: (name: string) => void;
+    /** `null` once nothing is promotable — before any battle has ended, or after anything else
+     *  has mutated the session (spec §10.13, §14.7). */
+    finishedFightAutosaveId: number | null;
     /** The render harness's `sheet=` parameter (spec §13.9), passed through by `App.svelte`: press
      *  `Next` this many times on mount. A resolved row, the committed foot and the creature's own
      *  value exist only after the sheet has been stepped, and the harness cannot click. Zero in
@@ -70,24 +92,6 @@
      *  has something to say, so its hours line and per-hero modifiers are otherwise unphotographable. */
     initialHeadExpanded?: boolean;
   } = $props();
-
-  /**
-   * A round the engine has already committed, held on screen until `Apply` (spec §10.5's "the
-   * round ends on Apply"). It cannot be recomputed from `battleState`: committing replaces the
-   * state with the *next* round's starting values, which carry no die values at all — so the
-   * moment the round closes is the only moment its sheet exists, and `StepResult.roundProgress`
-   * hands it over exactly there. This is also what makes the creature's own committed value
-   * visible: it rolls after every hero (`battle.ts`'s `R4`), so for most of a round the foot
-   * genuinely reads `creature —` as spec §10.8 prints it, and only the closing sheet has a number.
-   */
-  interface FrozenRound {
-    round: number;
-    rows: RoundSheetHeroRow[];
-    progress: RoundProgress;
-    memory: SheetMemory;
-    /** That round's starting roster — the head reads participation and hours off it. */
-    heroes: HeroState[];
-  }
 
   // `latestProgress` is the sheet's only piece of memory about a *live* round that cannot be
   // recomputed from `battleState` alone: whichever decision the round is paused on carries the
@@ -135,8 +139,18 @@
   let lastSeenRound = $state(untrack(() => battleState.round));
   $effect(() => {
     if (battleState.round !== lastSeenRound) {
+      // Backwards is never this sheet's own doing — a normal commit only ever increases
+      // `battleState.round` — so it is `stepBack` (or a reloaded/switched battle), and the round
+      // this sheet was holding (frozen, mid-reveal, or just mid-progress) no longer exists.
+      const wentBackwards = battleState.round < lastSeenRound;
       lastSeenRound = battleState.round;
       if (frozen === null) latestProgress = null;
+      if (wentBackwards) {
+        frozen = null;
+        latestProgress = null;
+        revealHero = null;
+        revealCursor = 0;
+      }
     }
   });
 
@@ -172,6 +186,23 @@
   const roundNumber = $derived(frozen?.round ?? battleState.round + 1);
   const participatingCount = $derived(roundHeroes.filter((h) => h.participating).length);
 
+  /** The battle has ended (spec §10.13): the current-sheet slot renders the outcome block instead
+   *  of a live or Apply-pending round, and the round that ended it joins the log immediately —
+   *  there is no more Apply to wait for. */
+  const outcomeEnded = $derived(battleState.outcome !== null);
+
+  // The log (spec §10.12): every already-committed round this sheet is not itself still holding,
+  // rebuilt from `snapshots` and the battle's own permanent `log` — never a second rendering.
+  // Descending, so the most recently applied round sits closest to the current sheet.
+  const pastRoundNumbers = $derived(completedRoundNumbers(battleState, frozen !== null));
+  const pastRounds = $derived(
+    pastRoundNumbers.map((round) => frozenRoundFrom(snapshots[round - 1]!, round, battleState.log)),
+  );
+
+  function marginalNotesFor(round: number): MarginalNote[] {
+    return marginalNotes.filter((note) => note.round === round);
+  }
+
   // Auto-expand "only when it has something to say" (spec §10.6): a hero at 0 effective willpower
   // (about to be forced to leave), the current decision is charging overtime, or an hour of
   // overtime has already been charged this round.
@@ -185,8 +216,14 @@
   /** This round's temporary modifiers for `hero` (spec §10.6's "each hero's temporary modifier"):
    *  the round's own progress where it has any — a herb spent this round is already in
    *  `strModifier` there — falling back to the round-start values a config edit put on him. */
-  function modifiersOf(hero: HeroState): { willpower: number; strength: number } {
-    const fromProgress = progress?.heroes.find((p) => p.hero === hero.kind);
+  /** Shared by the live head (`progress`) and a past round's log entry (`past.progress`) — both
+   *  read the same `RoundProgressHero.wpModifier`/`strModifier`, captured before `RCLOSE` clears
+   *  them, so this is one function rather than a live version and a log version. */
+  function modifiersOf(
+    hero: HeroState,
+    fromRoundProgress: RoundProgress | null,
+  ): { willpower: number; strength: number } {
+    const fromProgress = fromRoundProgress?.heroes.find((p) => p.hero === hero.kind);
     return {
       willpower: fromProgress?.wpModifier ?? hero.wpModifier,
       strength: fromProgress?.strModifier ?? hero.strModifier,
@@ -551,422 +588,523 @@
 </script>
 
 <div class="panel flex flex-col gap-3 p-4">
-  <!-- The head (spec §10.6): a one-line summary, expandable, auto-expanded when it has something
+  <!-- Marginal lines (spec §10.12): a rewind or a mid-round config edit, inside the round they
+       happened in — no bespoke styling, matching the head's own note treatment. Shared between
+       the live/frozen sheet above and every past-round log entry below, rather than repeated
+       markup — defined at the top level so both are in scope. -->
+  {#snippet marginalLines(round: number)}
+    {#each marginalNotesFor(round) as note (note.at)}
+      <p role="note" class="text-xs text-(--color-ink-soft)">
+        {note.kind === 'rewind' ? m.round_sheet_marginal_rewind() : m.round_sheet_marginal_config()}
+      </p>
+    {/each}
+  {/snippet}
+  {#if outcomeEnded}
+    <!-- The end of a fight (spec §10.13): the sheet is replaced by the outcome block, and the
+       round that ended it takes its place in the log below instead of staying "the current
+       sheet" awaiting an `Apply` that will never come. -->
+    <OutcomeBlock
+      finalState={battleState}
+      fightStartState={snapshots[0] ?? battleState}
+      autosaveId={finishedFightAutosaveId}
+      {onNameFight}
+    />
+  {:else}
+    <!-- The head (spec §10.6): a one-line summary, expandable, auto-expanded when it has something
        to say. -->
-  <div>
-    <button
-      type="button"
-      class="flex w-full items-center justify-between gap-2 text-left"
-      aria-expanded={headOpen}
-      onclick={() => (headExpanded = !headExpanded)}
-    >
-      <span>
-        {m.round_sheet_head_summary({ round: roundNumber, count: participatingCount })}
-        {#if readOnly}
-          &middot; {m.round_sheet_applied_round()}
-        {/if}
-      </span>
-      <span aria-hidden="true">{headOpen ? '▴' : '▾'}</span>
-    </button>
-    {#if headOpen}
-      <div class="mt-2 flex flex-col gap-2 border-t border-(--color-rule) pt-2 text-sm">
-        <NumberField
-          value={roundNumber}
-          min={1}
-          max={999}
-          disabled={readOnly}
-          label={m.round_sheet_round_label()}
-          decreaseLabel={m.numberfield_decrease({ field: m.round_sheet_round_label() })}
-          increaseLabel={m.numberfield_increase({ field: m.round_sheet_round_label() })}
-          onchange={(value) => onEditBattleState((s) => ({ ...s, round: value - 1 }))}
-        />
-        <label class="flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={battleState.dieTrainWaits}
-            onchange={(e) =>
-              onEditBattleState((s) => ({
-                ...s,
-                dieTrainWaits: (e.target as HTMLInputElement).checked,
-              }))}
+    <div>
+      <button
+        type="button"
+        class="flex w-full items-center justify-between gap-2 text-left"
+        aria-expanded={headOpen}
+        onclick={() => (headExpanded = !headExpanded)}
+      >
+        <span>
+          {m.round_sheet_head_summary({ round: roundNumber, count: participatingCount })}
+          {#if readOnly}
+            &middot; {m.round_sheet_applied_round()}
+          {/if}
+        </span>
+        <span aria-hidden="true">{headOpen ? '▴' : '▾'}</span>
+      </button>
+      {#if headOpen}
+        <div class="mt-2 flex flex-col gap-2 border-t border-(--color-rule) pt-2 text-sm">
+          <NumberField
+            value={roundNumber}
+            min={1}
+            max={999}
+            disabled={readOnly}
+            label={m.round_sheet_round_label()}
+            decreaseLabel={m.numberfield_decrease({ field: m.round_sheet_round_label() })}
+            increaseLabel={m.numberfield_increase({ field: m.round_sheet_round_label() })}
+            onchange={(value) => onEditBattleState((s) => ({ ...s, round: value - 1 }))}
           />
-          {m.round_sheet_die_train_wait_label()}
-        </label>
-        <!-- Hours and overtime paid this round (spec §10.6). Both are counted off the round's own
+          <label class="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={battleState.dieTrainWaits}
+              onchange={(e) =>
+                onEditBattleState((s) => ({
+                  ...s,
+                  dieTrainWaits: (e.target as HTMLInputElement).checked,
+                }))}
+            />
+            {m.round_sheet_die_train_wait_label()}
+          </label>
+          <!-- Hours and overtime paid this round (spec §10.6). Both are counted off the round's own
              answers, so a leave or a withdrawal answered retroactively takes its hour back with
              it. -->
-        <p class="text-(--color-ink-soft)">
-          {m.round_sheet_head_hours_line({
-            hours: memory.hoursPaid.size,
-            overtime: memory.overtimePaid.size,
-          })}
-        </p>
-        <p class="text-(--color-ink-soft)">{m.round_sheet_participating_heading()}</p>
-        <!-- One grid across every hero row (each row is `contents`, so its three cells join the
+          <p class="text-(--color-ink-soft)">
+            {m.round_sheet_head_hours_line({
+              hours: memory.hoursPaid.size,
+              overtime: memory.overtimePaid.size,
+            })}
+          </p>
+          <p class="text-(--color-ink-soft)">{m.round_sheet_participating_heading()}</p>
+          <!-- One grid across every hero row (each row is `contents`, so its three cells join the
              parent's columns): the name, what the round charged him, and his two actions each line
              up down the head instead of drifting with the width of the name above. Narrow, that
              becomes one stacked row per hero — see the container query below. -->
-        <div class="head-rows">
-          <div class="head-grid">
-            {#each roundHeroes.filter((h) => h.participating) as hero (hero.kind)}
-              {@const mods = modifiersOf(hero)}
-              <div class="head-row">
-                <span>{HERO_EMOJI[hero.kind]} {heroLabel(hero.kind)}</span>
-                <span class="text-xs text-(--color-ink-soft)">
-                  {#if memory.overtimePaid.has(hero.kind)}
-                    {m.round_sheet_head_overtime_paid()}
-                  {:else if memory.hoursPaid.has(hero.kind)}
-                    {m.round_sheet_head_hour_paid()}
-                  {/if}
-                  {#if mods.willpower !== 0 || mods.strength !== 0}
-                    &middot;
-                    <strong class="nums">
-                      {m.round_sheet_head_modifier({
-                        willpower:
-                          mods.willpower >= 0 ? `+${mods.willpower}` : String(mods.willpower),
-                        strength: mods.strength >= 0 ? `+${mods.strength}` : String(mods.strength),
-                      })}
-                    </strong>
-                  {/if}
-                </span>
-                <div class="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    class="selector-tab"
-                    disabled={!canAnswer((p) => p.id === 'DP-RETREAT' && p.hero === hero.kind)}
-                    onclick={() => answerLeave(hero.kind)}
-                  >
-                    {m.round_sheet_leave_action()}
-                  </button>
-                  <button
-                    type="button"
-                    class="selector-tab"
-                    disabled={!canAnswer((p) => p.id === 'DP-OVERTIME' && p.hero === hero.kind)}
-                    onclick={() => answerWithdraw(hero.kind)}
-                  >
-                    {m.round_sheet_withdraw_action()}
-                  </button>
+          <div class="head-rows">
+            <div class="head-grid">
+              {#each roundHeroes.filter((h) => h.participating) as hero (hero.kind)}
+                {@const mods = modifiersOf(hero, progress)}
+                <div class="head-row">
+                  <span>{HERO_EMOJI[hero.kind]} {heroLabel(hero.kind)}</span>
+                  <span class="text-xs text-(--color-ink-soft)">
+                    {#if memory.overtimePaid.has(hero.kind)}
+                      {m.round_sheet_head_overtime_paid()}
+                    {:else if memory.hoursPaid.has(hero.kind)}
+                      {m.round_sheet_head_hour_paid()}
+                    {/if}
+                    {#if mods.willpower !== 0 || mods.strength !== 0}
+                      &middot;
+                      <strong class="nums">
+                        {m.round_sheet_head_modifier({
+                          willpower:
+                            mods.willpower >= 0 ? `+${mods.willpower}` : String(mods.willpower),
+                          strength:
+                            mods.strength >= 0 ? `+${mods.strength}` : String(mods.strength),
+                        })}
+                      </strong>
+                    {/if}
+                  </span>
+                  <div class="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      class="selector-tab"
+                      disabled={!canAnswer((p) => p.id === 'DP-RETREAT' && p.hero === hero.kind)}
+                      onclick={() => answerLeave(hero.kind)}
+                    >
+                      {m.round_sheet_leave_action()}
+                    </button>
+                    <button
+                      type="button"
+                      class="selector-tab"
+                      disabled={!canAnswer((p) => p.id === 'DP-OVERTIME' && p.hero === hero.kind)}
+                      onclick={() => answerWithdraw(hero.kind)}
+                    >
+                      {m.round_sheet_withdraw_action()}
+                    </button>
+                  </div>
                 </div>
-              </div>
-            {/each}
+              {/each}
+            </div>
           </div>
         </div>
-      </div>
-    {/if}
-  </div>
+      {/if}
+    </div>
 
-  <!-- The die train's chip radiogroup (spec §10.7, §13.10): a closed set of alternatives, not a
+    {@render marginalLines(roundNumber)}
+
+    <!-- The die train's chip radiogroup (spec §10.7, §13.10): a closed set of alternatives, not a
        scale — the black die's four value-chips (`6, 8, 10, 12`) versus the track's twenty
        positions is the instructive pair the spec draws (§13.10). The radiogroup's own built-in
        announcement of a chip's position ("6, 3 von 4") *is* the number-key mapping below, so
        nothing here narrates it separately. Shared between the archer's live control and the
        post-hoc reveal, which is the entire reason it is a snippet rather than duplicated markup. -->
-  {#snippet dieChips(
-    die: 'd6' | 'black',
-    selected: number,
-    groupLabel: string,
-    groupIndex: number,
-    onChoose: (value: number) => void,
-  )}
-    {@const values = legalDieValues(die)}
-    <div
-      role="radiogroup"
-      aria-label={groupLabel}
-      class="flex flex-wrap gap-1"
-      bind:this={trainChipGroups[groupIndex]}
-      tabindex="-1"
-      onkeydown={(e) => {
-        const position = Number(e.key);
-        if (!Number.isInteger(position) || position < 1 || position > values.length) return;
-        const value = values[position - 1];
-        if (value !== undefined) onChoose(value);
-      }}
-    >
-      {#each values as value (value)}
-        <button
-          type="button"
-          role="radio"
-          aria-checked={value === selected}
-          tabindex={value === selected ? 0 : -1}
-          class="selector-tab"
-          class:font-bold={value === selected}
-          onclick={() => onChoose(value)}
-        >
-          {value}
-        </button>
-      {/each}
-    </div>
-  {/snippet}
-
-  <!-- The sheet (spec §10.2): one row per participating hero, the creature last. -->
-  <div class="flex flex-col divide-y divide-(--color-rule)">
-    {#each rows as row (row.hero)}
-      {@const cd = currentDecision}
+    {#snippet dieChips(
+      die: 'd6' | 'black',
+      selected: number,
+      groupLabel: string,
+      groupIndex: number,
+      onChoose: (value: number) => void,
+    )}
+      {@const values = legalDieValues(die)}
       <div
-        class="flex flex-wrap items-center justify-between gap-2 py-2"
-        aria-current={row.state === 'current' ? 'step' : undefined}
-        class:font-bold={row.state === 'current'}
+        role="radiogroup"
+        aria-label={groupLabel}
+        class="flex flex-wrap gap-1"
+        bind:this={trainChipGroups[groupIndex]}
+        tabindex="-1"
+        onkeydown={(e) => {
+          const position = Number(e.key);
+          if (!Number.isInteger(position) || position < 1 || position > values.length) return;
+          const value = values[position - 1];
+          if (value !== undefined) onChoose(value);
+        }}
       >
-        <!-- The row heading is what `Next` moves focus to (spec §13.10), and pressing it makes
-             this row the current one (spec §10.6). -->
-        <h3 class="text-base font-normal">
+        {#each values as value (value)}
           <button
             type="button"
-            class="text-left"
-            disabled={readOnly}
-            aria-label={m.round_sheet_row_select({ hero: heroLabel(row.hero) })}
-            bind:this={rowHeadings[row.hero]}
-            onclick={() => selectRow(row.hero)}
-          >
-            {HERO_EMOJI[row.hero]}
-            {heroLabel(row.hero)}
-          </button>
-        </h3>
-        <span class="nums">{rowStateLabel(row)}</span>
-      </div>
-      {#if row.state === 'current' && cd?.id === 'DP-ARCHER-STOP' && cd.hero === row.hero}
-        {@const archerDrawIndex = cd.roundProgress.drawIndex - 1}
-        {@const archerOverride = battleState.roundDieOverrides[archerDrawIndex] ?? null}
-        <div class="flex flex-wrap items-center gap-2 py-2 pl-4 text-sm">
-          {@render dieChips(
-            'd6',
-            archerOverride !== null ? archerOverride.value : cd.die,
-            m.round_sheet_die_train_group_label({
-              hero: heroLabel(row.hero),
-              index: 1,
-              count: 1,
-            }),
-            archerDrawIndex,
-            (value) => {
-              const natural = archerOverride !== null ? archerOverride.replacedValue : cd.die;
-              onEditBattleState((s) => ({
-                ...s,
-                roundDieOverrides: chooseDie(s, archerDrawIndex, natural, value),
-              }));
-            },
-          )}
-          <button
-            type="button"
+            role="radio"
+            aria-checked={value === selected}
+            tabindex={value === selected ? 0 : -1}
             class="selector-tab"
-            bind:this={archerControl}
-            onclick={() => answerArcherStop('continue')}
+            class:font-bold={value === selected}
+            onclick={() => onChoose(value)}
           >
-            {m.round_sheet_archer_continue()}
+            {value}
           </button>
-          <button type="button" class="selector-tab" onclick={() => answerArcherStop('stop')}>
-            {m.round_sheet_archer_stop()}
-          </button>
+        {/each}
+      </div>
+    {/snippet}
+
+    <!-- The sheet (spec §10.2): one row per participating hero, the creature last. -->
+    <div class="flex flex-col divide-y divide-(--color-rule)">
+      {#each rows as row (row.hero)}
+        {@const cd = currentDecision}
+        <div
+          class="flex flex-wrap items-center justify-between gap-2 py-2"
+          aria-current={row.state === 'current' ? 'step' : undefined}
+          class:font-bold={row.state === 'current'}
+        >
+          <!-- The row heading is what `Next` moves focus to (spec §13.10), and pressing it makes
+             this row the current one (spec §10.6). -->
+          <h3 class="text-base font-normal">
+            <button
+              type="button"
+              class="text-left"
+              disabled={readOnly}
+              aria-label={m.round_sheet_row_select({ hero: heroLabel(row.hero) })}
+              bind:this={rowHeadings[row.hero]}
+              onclick={() => selectRow(row.hero)}
+            >
+              {HERO_EMOJI[row.hero]}
+              {heroLabel(row.hero)}
+            </button>
+          </h3>
+          <span class="nums">{rowStateLabel(row)}</span>
         </div>
-      {/if}
-      {#if revealHero === row.hero && revealDice !== null}
-        {@const die = revealDice[revealCursor]}
-        {#if die !== undefined}
+        {#if row.state === 'current' && cd?.id === 'DP-ARCHER-STOP' && cd.hero === row.hero}
+          {@const archerDrawIndex = cd.roundProgress.drawIndex - 1}
+          {@const archerOverride = battleState.roundDieOverrides[archerDrawIndex] ?? null}
           <div class="flex flex-wrap items-center gap-2 py-2 pl-4 text-sm">
-            <span class="text-(--color-ink-soft)">
-              {m.round_sheet_die_train_group_label({
-                hero: heroLabel(row.hero),
-                index: revealCursor + 1,
-                count: revealDice.length,
-              })}
-            </span>
             {@render dieChips(
-              die.die,
-              die.override ?? die.natural,
+              'd6',
+              archerOverride !== null ? archerOverride.value : cd.die,
               m.round_sheet_die_train_group_label({
                 hero: heroLabel(row.hero),
-                index: revealCursor + 1,
-                count: revealDice.length,
+                index: 1,
+                count: 1,
               }),
-              die.drawIndex,
-              (value) => void chooseTrainDie(row.hero, die, value),
+              archerDrawIndex,
+              (value) => {
+                const natural = archerOverride !== null ? archerOverride.replacedValue : cd.die;
+                onEditBattleState((s) => ({
+                  ...s,
+                  roundDieOverrides: chooseDie(s, archerDrawIndex, natural, value),
+                }));
+              },
             )}
+            <button
+              type="button"
+              class="selector-tab"
+              bind:this={archerControl}
+              onclick={() => answerArcherStop('continue')}
+            >
+              {m.round_sheet_archer_continue()}
+            </button>
+            <button type="button" class="selector-tab" onclick={() => answerArcherStop('stop')}>
+              {m.round_sheet_archer_stop()}
+            </button>
           </div>
         {/if}
-      {/if}
-      {#if revealHero !== row.hero}
-        {@const landedDice =
-          progress === null
-            ? null
-            : dieTrainReveal(progress, row.hero, battleState.roundDieOverrides)}
-        {#if landedDice !== null && landedDice.length > 0}
-          <!-- Tap-to-edit (spec §10.3, §10.7's "tapping any die starts the train from there"):
+        {#if revealHero === row.hero && revealDice !== null}
+          {@const die = revealDice[revealCursor]}
+          {#if die !== undefined}
+            <div class="flex flex-wrap items-center gap-2 py-2 pl-4 text-sm">
+              <span class="text-(--color-ink-soft)">
+                {m.round_sheet_die_train_group_label({
+                  hero: heroLabel(row.hero),
+                  index: revealCursor + 1,
+                  count: revealDice.length,
+                })}
+              </span>
+              {@render dieChips(
+                die.die,
+                die.override ?? die.natural,
+                m.round_sheet_die_train_group_label({
+                  hero: heroLabel(row.hero),
+                  index: revealCursor + 1,
+                  count: revealDice.length,
+                }),
+                die.drawIndex,
+                (value) => void chooseTrainDie(row.hero, die, value),
+              )}
+            </div>
+          {/if}
+        {/if}
+        {#if revealHero !== row.hero}
+          {@const landedDice =
+            progress === null
+              ? null
+              : dieTrainReveal(progress, row.hero, battleState.roundDieOverrides)}
+          {#if landedDice !== null && landedDice.length > 0}
+            <!-- Tap-to-edit (spec §10.3, §10.7's "tapping any die starts the train from there"):
                every landed die stays a tap target for the rest of the round, whether or not the
                train waited for it originally — tapping one reopens the reveal positioned there,
                and `chooseTrainDie` carries the train forward through the rest of the row exactly
                as if it had stopped there in the first place. -->
-          <div class="flex flex-wrap items-center gap-1 py-1 pl-4 text-xs">
-            {#each landedDice as die, i (die.drawIndex)}
-              <button
-                type="button"
-                class="selector-tab"
-                disabled={readOnly}
-                aria-label={m.round_sheet_die_train_edit_label({
-                  hero: heroLabel(row.hero),
-                  index: i + 1,
-                  count: landedDice.length,
-                  value: die.override ?? die.natural,
-                })}
-                onclick={() => startTrainAt(row.hero, i)}
-              >
-                {die.override ?? die.natural}
-              </button>
-            {/each}
-          </div>
+            <div class="flex flex-wrap items-center gap-1 py-1 pl-4 text-xs">
+              {#each landedDice as die, i (die.drawIndex)}
+                <button
+                  type="button"
+                  class="selector-tab"
+                  disabled={readOnly}
+                  aria-label={m.round_sheet_die_train_edit_label({
+                    hero: heroLabel(row.hero),
+                    index: i + 1,
+                    count: landedDice.length,
+                    value: die.override ?? die.natural,
+                  })}
+                  onclick={() => startTrainAt(row.hero, i)}
+                >
+                  {die.override ?? die.natural}
+                </button>
+              {/each}
+            </div>
+          {/if}
         {/if}
-      {/if}
 
-      <!-- Row affordances (spec §10.5): "tappable whenever" — reachable whether the round is
+        <!-- Row affordances (spec §10.5): "tappable whenever" — reachable whether the round is
            currently paused on this decision or has already auto-defaulted past it. Each control
            only appears once `findRowDecision` confirms the round has actually reached it this
            round; there is nothing to answer before then (spec §10.6's "which hero rolls next
            needs no UI" does not extend to answering a decision the round has not yielded yet). -->
-      {@const heroState = battleState.heroes.find((h) => h.kind === row.hero)}
-      {#if heroState?.items.runeStones}
-        {@const dp = findRowDecision((p) => p.id === 'DP-RUNESTONE' && p.hero === row.hero)}
-        {#if dp?.id === 'DP-RUNESTONE'}
-          <div class="flex flex-wrap items-center gap-2 py-1 pl-4 text-xs">
-            <button
-              type="button"
-              class="selector-tab"
-              onclick={() => answerRunestone(row.hero, 'own-dice')}
-            >
-              {m.round_sheet_runestone_own_dice()}
-            </button>
-            <button
-              type="button"
-              class="selector-tab"
-              onclick={() => answerRunestone(row.hero, 'black-die')}
-            >
-              {m.round_sheet_runestone_black_die()}
-            </button>
-          </div>
-        {/if}
-      {/if}
-      {#if heroState !== undefined && heroState.items.brewPortions > 0}
-        {@const dp = findRowDecision((p) => p.id === 'DP-BREW' && p.hero === row.hero)}
-        {#if dp?.id === 'DP-BREW'}
-          <div class="flex flex-col gap-1 py-1 pl-4 text-xs">
-            <div class="flex flex-wrap items-center gap-2">
-              <span class="nums">{dp.doubledValue}</span>
+        {@const heroState = battleState.heroes.find((h) => h.kind === row.hero)}
+        {#if heroState?.items.runeStones}
+          {@const dp = findRowDecision((p) => p.id === 'DP-RUNESTONE' && p.hero === row.hero)}
+          {#if dp?.id === 'DP-RUNESTONE'}
+            <div class="flex flex-wrap items-center gap-2 py-1 pl-4 text-xs">
               <button
                 type="button"
                 class="selector-tab"
-                onclick={() => answerBrew(row.hero, 'drink')}
+                onclick={() => answerRunestone(row.hero, 'own-dice')}
               >
-                {m.round_sheet_brew_drink()}
+                {m.round_sheet_runestone_own_dice()}
               </button>
               <button
                 type="button"
                 class="selector-tab"
-                onclick={() => answerBrew(row.hero, 'decline')}
+                onclick={() => answerRunestone(row.hero, 'black-die')}
               >
-                {m.round_sheet_brew_decline()}
+                {m.round_sheet_runestone_black_die()}
               </button>
             </div>
-            <!-- The rules remark (spec §10.3), on the notes row of the affordance it remarks on:
+          {/if}
+        {/if}
+        {#if heroState !== undefined && heroState.items.brewPortions > 0}
+          {@const dp = findRowDecision((p) => p.id === 'DP-BREW' && p.hero === row.hero)}
+          {#if dp?.id === 'DP-BREW'}
+            <div class="flex flex-col gap-1 py-1 pl-4 text-xs">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="nums">{dp.doubledValue}</span>
+                <button
+                  type="button"
+                  class="selector-tab"
+                  onclick={() => answerBrew(row.hero, 'drink')}
+                >
+                  {m.round_sheet_brew_drink()}
+                </button>
+                <button
+                  type="button"
+                  class="selector-tab"
+                  onclick={() => answerBrew(row.hero, 'decline')}
+                >
+                  {m.round_sheet_brew_decline()}
+                </button>
+              </div>
+              <!-- The rules remark (spec §10.3), on the notes row of the affordance it remarks on:
                  a plain, undismissable note about play order, never a validate() issue — it
                  remarks on an *action* the table might take, not on the state. -->
-            <p role="note" class="text-(--color-ink-soft)">{m.round_sheet_rules_remark_brew()}</p>
-          </div>
+              <p role="note" class="text-(--color-ink-soft)">{m.round_sheet_rules_remark_brew()}</p>
+            </div>
+          {/if}
         {/if}
-      {/if}
-      {#if heroState !== undefined && heroState.items.herbs.length > 0}
-        {@const dp = findRowDecision((p) => p.id === 'DP-HERB' && p.hero === row.hero)}
-        {#if dp?.id === 'DP-HERB'}
-          <div class="flex flex-wrap items-center gap-2 py-1 pl-4 text-xs">
-            {#each dp.availableTokens as token (token.tokenIndex)}
+        {#if heroState !== undefined && heroState.items.herbs.length > 0}
+          {@const dp = findRowDecision((p) => p.id === 'DP-HERB' && p.hero === row.hero)}
+          {#if dp?.id === 'DP-HERB'}
+            <div class="flex flex-wrap items-center gap-2 py-1 pl-4 text-xs">
+              {#each dp.availableTokens as token (token.tokenIndex)}
+                <button
+                  type="button"
+                  class="selector-tab"
+                  onclick={() => answerHerb(row.hero, token.tokenIndex)}
+                >
+                  {m.round_sheet_herb_use({ bonus: token.bonus })}
+                </button>
+              {/each}
+              <button type="button" class="selector-tab" onclick={() => answerHerb(row.hero, null)}>
+                {m.round_sheet_herb_none()}
+              </button>
+            </div>
+          {/if}
+        {/if}
+        {#if heroState?.items.shieldUses}
+          {@const dp = findRowDecision((p) => p.id === 'DP-SHIELD' && p.hero === row.hero)}
+          {#if dp?.id === 'DP-SHIELD'}
+            <div class="flex flex-wrap items-center gap-2 py-1 pl-4 text-xs">
+              <span class="nums">{dp.lossIfUnshielded}</span>
               <button
                 type="button"
                 class="selector-tab"
-                onclick={() => answerHerb(row.hero, token.tokenIndex)}
+                onclick={() => answerShield(row.hero, 'shield')}
               >
-                {m.round_sheet_herb_use({ bonus: token.bonus })}
+                {m.round_sheet_shield_raise()}
+              </button>
+              <button
+                type="button"
+                class="selector-tab"
+                onclick={() => answerShield(row.hero, 'no-shield')}
+              >
+                {m.round_sheet_shield_no_shield()}
+              </button>
+            </div>
+          {/if}
+        {/if}
+        {@const flipDp = findRowDecision(
+          (p) => p.id === 'DP-WIZARD-FLIP' && p.ownerHero === row.hero,
+        )}
+        {#if flipDp?.id === 'DP-WIZARD-FLIP'}
+          <div class="flex flex-wrap items-center gap-2 py-1 pl-4 text-xs">
+            {#each flipDp.keptDice as face, dieIndex (dieIndex)}
+              <button
+                type="button"
+                class="selector-tab"
+                onclick={() => answerWizardFlip(row.hero, dieIndex)}
+              >
+                {m.round_sheet_wizard_flip_action({ value: String(face) })}
               </button>
             {/each}
-            <button type="button" class="selector-tab" onclick={() => answerHerb(row.hero, null)}>
-              {m.round_sheet_herb_none()}
+            <button type="button" class="selector-tab" onclick={() => answerWizardFlip(row.hero)}>
+              {m.round_sheet_wizard_flip_decline()}
             </button>
           </div>
         {/if}
-      {/if}
-      {#if heroState?.items.shieldUses}
-        {@const dp = findRowDecision((p) => p.id === 'DP-SHIELD' && p.hero === row.hero)}
-        {#if dp?.id === 'DP-SHIELD'}
-          <div class="flex flex-wrap items-center gap-2 py-1 pl-4 text-xs">
-            <span class="nums">{dp.lossIfUnshielded}</span>
-            <button
-              type="button"
-              class="selector-tab"
-              onclick={() => answerShield(row.hero, 'shield')}
-            >
-              {m.round_sheet_shield_raise()}
-            </button>
-            <button
-              type="button"
-              class="selector-tab"
-              onclick={() => answerShield(row.hero, 'no-shield')}
-            >
-              {m.round_sheet_shield_no_shield()}
-            </button>
-          </div>
-        {/if}
-      {/if}
-      {@const flipDp = findRowDecision(
-        (p) => p.id === 'DP-WIZARD-FLIP' && p.ownerHero === row.hero,
-      )}
-      {#if flipDp?.id === 'DP-WIZARD-FLIP'}
-        <div class="flex flex-wrap items-center gap-2 py-1 pl-4 text-xs">
-          {#each flipDp.keptDice as face, dieIndex (dieIndex)}
-            <button
-              type="button"
-              class="selector-tab"
-              onclick={() => answerWizardFlip(row.hero, dieIndex)}
-            >
-              {m.round_sheet_wizard_flip_action({ value: String(face) })}
-            </button>
-          {/each}
-          <button type="button" class="selector-tab" onclick={() => answerWizardFlip(row.hero)}>
-            {m.round_sheet_wizard_flip_decline()}
-          </button>
-        </div>
-      {/if}
-    {/each}
-    <!-- The creature is the last row (spec §10.2); it rolls after every hero, so it carries a
+      {/each}
+      <!-- The creature is the last row (spec §10.2); it rolls after every hero, so it carries a
          number only once the round has closed. -->
-    <div class="flex flex-wrap items-center justify-between gap-2 py-2 text-(--color-ink-soft)">
-      <span>{PANEL_EMOJI.creature} {m.panel_creature()}</span>
-      <span class="nums">
-        {committedCreature === null ? m.round_sheet_not_started() : String(committedCreature)}
-      </span>
+      <div class="flex flex-wrap items-center justify-between gap-2 py-2 text-(--color-ink-soft)">
+        <span>{PANEL_EMOJI.creature} {m.panel_creature()}</span>
+        <span class="nums">
+          {committedCreature === null ? m.round_sheet_not_started() : String(committedCreature)}
+        </span>
+      </div>
     </div>
-  </div>
 
-  <!-- The foot (spec §10.8): the committed line, counting only what has landed. The em dash is a
+    <!-- The foot (spec §10.8): the committed line, counting only what has landed. The em dash is a
        template literal, not a message-catalogue entry (matches `RunRail`'s own `&mdash;`): the
        catalogue stays within the latin-1 subset spec §13.8 ships one font file for. -->
-  <p class="nums text-sm">
-    {m.round_sheet_foot_heroes({
-      value: committedHeroes === null ? '—' : String(committedHeroes),
-    })}
-    &middot;
-    {m.round_sheet_foot_creature({
-      value: committedCreature === null ? '—' : String(committedCreature),
-    })}
-  </p>
+    <p class="nums text-sm">
+      {m.round_sheet_foot_heroes({
+        value: committedHeroes === null ? '—' : String(committedHeroes),
+      })}
+      &middot;
+      {m.round_sheet_foot_creature({
+        value: committedCreature === null ? '—' : String(committedCreature),
+      })}
+    </p>
 
-  <div class="flex gap-2">
-    {#if readOnly}
-      {#if battleState.outcome === null}
+    <div class="flex gap-2">
+      {#if readOnly}
         <button type="button" class="selector-tab" bind:this={applyControl} onclick={applyRound}>
           {m.round_sheet_apply()}
         </button>
+      {:else if currentDecision !== null}
+        <button type="button" class="selector-tab" disabled={revealHero !== null} onclick={next}>
+          {m.round_sheet_next()}
+        </button>
       {/if}
-    {:else if currentDecision !== null}
-      <button type="button" class="selector-tab" disabled={revealHero !== null} onclick={next}>
-        {m.round_sheet_next()}
+    </div>
+  {/if}
+
+  <!-- Step back a round, unbounded (spec §10.10): available whenever there is a round-boundary
+       snapshot to restore, in `outcomeEnded` too — undoing a mistaken final round is not a
+       special case. -->
+  {#if snapshots.length > 0}
+    <div class="flex gap-2">
+      <button type="button" class="selector-tab" onclick={onStepBack}>
+        {m.round_sheet_step_back()}
       </button>
-    {/if}
-  </div>
+    </div>
+  {/if}
+
+  <!-- The log (spec §10.12): the current sheet, then every applied round frozen below it, in the
+       same scroll — no second rendering and nothing bespoke for focus or announcement. -->
+  {#if pastRounds.length > 0}
+    <div class="flex flex-col gap-2 border-t border-(--color-rule) pt-3">
+      <h3 class="text-sm text-(--color-ink-soft)">{m.round_sheet_log_heading()}</h3>
+      {#each pastRounds as past (past.round)}
+        {@const pastHeroesValue = committedHeroesValue(past.rows, allyBonus)}
+        {@const pastCreatureValue = creatureRowValue(past.progress)}
+        <details>
+          <summary class="cursor-pointer text-sm">
+            {m.round_sheet_log_round_summary({
+              round: past.round,
+              heroes: pastHeroesValue === null ? '—' : String(pastHeroesValue),
+              creature: pastCreatureValue === null ? '—' : String(pastCreatureValue),
+            })}
+          </summary>
+          <!-- The full sheet (spec §10.12), not a second, thinner summary: the same head's-hours
+               line, the same per-hero modifiers and landed dice the live sheet shows, all read
+               straight off `past.memory`/`past.progress` — nothing here is recomputed. -->
+          <p class="pl-4 text-xs text-(--color-ink-soft)">
+            {m.round_sheet_head_hours_line({
+              hours: past.memory.hoursPaid.size,
+              overtime: past.memory.overtimePaid.size,
+            })}
+          </p>
+          <div class="flex flex-col divide-y divide-(--color-rule) pl-4 text-sm">
+            {#each past.rows as row (row.hero)}
+              {@const heroState = past.heroes.find((h) => h.kind === row.hero)}
+              {@const mods = heroState === undefined ? null : modifiersOf(heroState, past.progress)}
+              {@const dice = dieTrainReveal(past.progress, row.hero, [])}
+              <div class="flex flex-wrap items-center justify-between gap-2 py-1">
+                <span>{HERO_EMOJI[row.hero]} {heroLabel(row.hero)}</span>
+                <span class="flex flex-wrap items-center gap-2 text-xs text-(--color-ink-soft)">
+                  {#if dice !== null && dice.length > 0}
+                    <span class="nums">{dice.map((die) => die.natural).join(', ')}</span>
+                  {/if}
+                  {#if mods !== null && (mods.willpower !== 0 || mods.strength !== 0)}
+                    <span class="nums">
+                      {m.round_sheet_head_modifier({
+                        willpower:
+                          mods.willpower >= 0 ? `+${mods.willpower}` : String(mods.willpower),
+                        strength: mods.strength >= 0 ? `+${mods.strength}` : String(mods.strength),
+                      })}
+                    </span>
+                  {/if}
+                </span>
+                <span class="nums">{rowStateLabel(row)}</span>
+              </div>
+            {/each}
+            <div
+              class="flex flex-wrap items-center justify-between gap-2 py-1 text-(--color-ink-soft)"
+            >
+              <span>{PANEL_EMOJI.creature} {m.panel_creature()}</span>
+              <span class="nums">
+                {pastCreatureValue === null
+                  ? m.round_sheet_not_started()
+                  : String(pastCreatureValue)}
+              </span>
+            </div>
+          </div>
+          {@render marginalLines(past.round)}
+        </details>
+      {/each}
+    </div>
+  {/if}
 
   <!-- Focus contract (spec §10.5): every other change is announced politely and steals nothing. -->
   <p aria-live="polite" class="sr-only">{announcement}</p>

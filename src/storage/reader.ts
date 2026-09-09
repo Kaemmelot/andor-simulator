@@ -6,7 +6,14 @@
 // the current `state`.
 
 import { type BattleState, loadBattleState } from '../engine';
-import type { HistoryEntry, LiveRecord, RunRecord, StoredAggregate, TracePoint } from './types';
+import type {
+  HistoryEntry,
+  LiveRecord,
+  MarginalNote,
+  RunRecord,
+  StoredAggregate,
+  TracePoint,
+} from './types';
 
 export interface LoadedRecord<T> {
   record: T;
@@ -33,6 +40,7 @@ interface CommonFields {
   decisionLog: HistoryEntry['decisionLog'];
   winChanceTrace: TracePoint[];
   aggregate: StoredAggregate | null;
+  marginalNotes: MarginalNote[];
   run: RunRecord | null;
   readOnly: boolean;
   warnings: string[];
@@ -60,6 +68,7 @@ function loadCommonFields(record: Record<string, unknown>): CommonFields {
     decisionLog: asArray(record.decisionLog) as HistoryEntry['decisionLog'],
     winChanceTrace: asArray(record.winChanceTrace) as TracePoint[],
     aggregate: asRecordOrNull<StoredAggregate>(record.aggregate),
+    marginalNotes: asArray(record.marginalNotes) as MarginalNote[],
     run: asRecordOrNull<RunRecord>(record.run),
     readOnly,
     warnings,
@@ -92,6 +101,7 @@ export function loadHistoryEntry(raw: unknown): LoadedRecord<HistoryEntry> {
     decisionLog: common.decisionLog,
     winChanceTrace: common.winChanceTrace,
     aggregate: common.aggregate,
+    marginalNotes: common.marginalNotes,
     run: common.run,
   };
 
@@ -114,6 +124,7 @@ export function loadLiveRecord(raw: unknown): LoadedRecord<LiveRecord> | undefin
     decisionLog: common.decisionLog,
     winChanceTrace: common.winChanceTrace,
     aggregate: common.aggregate,
+    marginalNotes: common.marginalNotes,
   };
 
   return { record: live, warnings: common.warnings, readOnly: common.readOnly };
