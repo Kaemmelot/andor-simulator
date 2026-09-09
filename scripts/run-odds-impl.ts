@@ -56,6 +56,7 @@ const template: BattleState = {
   policy: { itemsPolicy: 'auto', shieldThreshold: 5, brewThreshold: 3, strengthThreshold: 1 },
   log: [],
   roundAnswers: [],
+  roundDieOverrides: [],
 };
 
 let aggregate = createAggregate(template.heroes.map((hero) => hero.kind));

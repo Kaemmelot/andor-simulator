@@ -168,6 +168,8 @@
   "round_sheet_leave_action": "Rückzug",
   "round_sheet_withdraw_action": "Aufgeben",
   "round_sheet_die_train_wait_label": "Bei jedem Würfel warten",
+  "round_sheet_die_train_group_label": "{hero}, Würfel {index} von {count}",
+  "round_sheet_die_train_edit_label": "{hero}, Würfel {index} von {count} bearbeiten, aktuell {value}",
   "round_sheet_not_started": "...",
   "round_sheet_rolling_next": "- würfelt als nächstes -",
   "round_sheet_next": "Weiter",

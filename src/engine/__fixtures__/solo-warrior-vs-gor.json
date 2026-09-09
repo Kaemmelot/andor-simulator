@@ -65,7 +65,8 @@
       "strengthThreshold": 1
     },
     "log": [],
-    "roundAnswers": []
+    "roundAnswers": [],
+    "roundDieOverrides": []
   },
   "seed": 1,
   "expectedLog": [

@@ -88,6 +88,7 @@ function config(seed: number, heroes: HeroState[], creature: CreatureState): Bat
     policy: { itemsPolicy: 'auto', shieldThreshold: 5, brewThreshold: 3, strengthThreshold: 1 },
     log: [],
     roundAnswers: [],
+    roundDieOverrides: [],
   };
   return reseed(placeholder, seed);
 }

@@ -168,6 +168,8 @@
   "round_sheet_leave_action": "Leave",
   "round_sheet_withdraw_action": "Withdraw",
   "round_sheet_die_train_wait_label": "Wait for each die",
+  "round_sheet_die_train_group_label": "{hero}, die {index} of {count}",
+  "round_sheet_die_train_edit_label": "{hero}, edit die {index} of {count}, currently {value}",
   "round_sheet_not_started": "...",
   "round_sheet_rolling_next": "- rolling next -",
   "round_sheet_next": "Next",

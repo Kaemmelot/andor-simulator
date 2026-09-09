@@ -13,6 +13,7 @@ export type {
   CreatureState,
   DecisionPoint,
   DecisionPointId,
+  DieOverride,
   HealthState,
   HerbToken,
   HerbValue,

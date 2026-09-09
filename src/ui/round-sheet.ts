@@ -16,14 +16,25 @@
  * rather than being patched, since `AppState.step` truncates `roundAnswers` and lets `battle.ts`'s
  * own replay (spec §5.2) do the rest.
  *
- * Deferred to ticket 16 (die train and overrides): individual die *faces* and PRNG-value
- * overrides — this module only ever works with a hero's *resolved* total.
+ * `dieTrainReveal` (ticket 16, spec §10.7) reads a row's individual dice back off
+ * `RoundProgressHero.diceFaces` — it never predicts a draw ahead of the engine, only presents one
+ * already made:
+ * `battle.ts`'s R1-then-R3 structure means a later hero's dice count cannot be known until the
+ * engine actually reaches his own roll (an earlier hero's rune-stone choice, decided interleaved
+ * with his row, changes how many draws precede everyone after him), so a genuine look-ahead would
+ * have to duplicate that ordering rather than reuse it. The "wait" the die train's toggle promises
+ * is therefore in *revealing* an already-rolled row one die at a time, not in delaying the roll —
+ * spec §10.7's own wording is exactly this: the sheet "stops on every die with the drawn value
+ * pre-filled," not before it is drawn. The archer is the one hero already exempt from this, because
+ * `DP-ARCHER-STOP` genuinely does pause the engine before each of his draws.
  */
 
 import {
   type Answer,
   type BattleState,
   type DecisionPoint,
+  type Die,
+  type DieOverride,
   type HeroKind,
   type HeroState,
   type RoundProgress,
@@ -271,4 +282,109 @@ export function rewindIndexForRow(battleState: BattleState, hero: HeroKind): num
     if (!dieHasLandedAt(j)) return j >= 1 ? j - 1 : null;
   }
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// The die train (ticket 16, spec §10.7)
+// ---------------------------------------------------------------------------
+
+/** The die train's chip domain: a d6 gets one chip per face; the large black die gets one per
+ *  *value* — `6, 8, 10, 12` — not per physical face, because two of its six faces repeat a value
+ *  (`6, 6, 8, 10, 10, 12`) and a chip is something the table chooses, not something the die lands
+ *  on. Deliberately a fixed value set rather than the track's 1…20 scale — the two widgets take
+ *  opposite ARIA roles for exactly this reason (spec §13.10). */
+export function legalDieValues(die: Die): number[] {
+  return die === 'd6' ? [1, 2, 3, 4, 5, 6] : [6, 8, 10, 12];
+}
+
+/** One die of the train. `natural` is what the app's own draw produced at this position, absent
+ *  an override — read off the override's own `replacedValue` when one exists rather than the
+ *  (now-overridden) face itself, so a die already overridden keeps showing what it *was* even
+ *  after a second override replaces it again (spec §10.4's "restoring never re-derives it"). */
+export interface DieTrainDie {
+  /** Position in `BattleState.roundDieOverrides` — draw order, round-wide, not row-local. */
+  drawIndex: number;
+  die: Die;
+  natural: number;
+  /** The table's own choice, if this die already has one. */
+  override: number | null;
+}
+
+/**
+ * A resolved hero row's individual dice, for the die train's reveal (spec §10.7). `null` once his
+ * row has not rolled at all yet — `RoundProgressHero.diceFacesStartIndex` is `null` exactly then.
+ *
+ * This reads a roll back rather than predicting one ahead of it: `battle.ts`'s `R1`-then-`R3`
+ * structure means a later hero's own draw count is not knowable until the engine actually reaches
+ * his turn (an earlier hero's rune-stone choice, decided *during* his own row, changes how many
+ * draws precede everyone after him), so a genuine look-ahead would have to re-derive that ordering
+ * rather than reuse it. Spec §10.7 itself reads this way too — the sheet "stops on every die with
+ * the drawn value **pre-filled**," which is a die that has already landed, not one about to. The
+ * archer is the one hero already exempt: `DP-ARCHER-STOP` genuinely pauses the engine before each
+ * of his draws, so his current die is read straight off that live decision instead (in
+ * `RoundSheet.svelte`, alongside its existing stop/continue control — there is no equivalent
+ * "already landed" moment to wait for with him). The creature has no reveal at all: its whole row
+ * rolls in one uninterrupted engine step, exactly why it shows `creature —` throughout the round
+ * (spec §10.8) — overriding one of its dice is still possible by setting `roundDieOverrides`
+ * directly, just not staged through this reveal.
+ */
+export function dieTrainReveal(
+  roundProgress: RoundProgress,
+  hero: HeroKind,
+  roundDieOverrides: readonly (DieOverride | null)[],
+): DieTrainDie[] | null {
+  const progressHero = roundProgress.heroes.find((p) => p.hero === hero);
+  if (
+    progressHero === undefined ||
+    progressHero.diceFacesStartIndex === null ||
+    progressHero.diceFacesDie === null
+  ) {
+    return null;
+  }
+  const start = progressHero.diceFacesStartIndex;
+  const die = progressHero.diceFacesDie;
+  return progressHero.diceFaces.map((face, i) => {
+    const drawIndex = start + i;
+    const override = roundDieOverrides[drawIndex] ?? null;
+    return {
+      drawIndex,
+      die,
+      natural: override !== null ? override.replacedValue : face,
+      override: override !== null ? override.value : null,
+    };
+  });
+}
+
+/**
+ * The `roundDieOverrides` array to hand `onEditBattleState` after the table sets or clears one
+ * die's value (spec §10.4) — grown, never shrunk, to at least `drawIndex + 1` long, so an override
+ * three dice ahead of the last-set one still lands at the right position. Clearing (`value: null`)
+ * writes a `null` hole back rather than removing the tail, keeping every other index in place.
+ */
+export function withDieOverride(
+  battleState: BattleState,
+  drawIndex: number,
+  value: number | null,
+  replacedValue: number,
+): (DieOverride | null)[] {
+  const next = [...battleState.roundDieOverrides];
+  while (next.length <= drawIndex) next.push(null);
+  next[drawIndex] = value === null ? null : { value, replacedValue };
+  return next;
+}
+
+/**
+ * What a chip tap or number key means for `roundDieOverrides` (spec §10.4/§10.7): choosing the
+ * die's own `natural` value is the skip — `Enter`/`Space` on the pre-filled chip — and clears any
+ * override back to a hole rather than storing a redundant one, exactly `withDieOverride`'s own
+ * contract. The one call site both the die train's reveal (`chooseTrainDie`) and the archer's live
+ * control share, so the "is this actually a replacement" ternary is written once.
+ */
+export function chooseDie(
+  battleState: BattleState,
+  drawIndex: number,
+  natural: number,
+  value: number,
+): (DieOverride | null)[] {
+  return withDieOverride(battleState, drawIndex, value === natural ? null : value, natural);
 }

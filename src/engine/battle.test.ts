@@ -5,7 +5,9 @@ import {
   type BattleState,
   type CreatureState,
   type DecisionPoint,
+  type DieOverride,
   type HeroState,
+  type StepResult,
   loadBattleState,
   reseed,
   step,
@@ -67,6 +69,7 @@ function makeState(overrides: Partial<BattleState> = {}): BattleState {
     policy: { itemsPolicy: 'auto', shieldThreshold: 5, brewThreshold: 3, strengthThreshold: 1 },
     log: [],
     roundAnswers: [],
+    roundDieOverrides: [],
     ...overrides,
   };
 }
@@ -285,6 +288,76 @@ describe('within-round replay', () => {
     const replayA = step(first.state);
     const replayB = step(first.state);
     expect(replayA).toEqual(replayB);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Die overrides (spec §10.4, ticket 16)
+// ---------------------------------------------------------------------------
+
+describe('die overrides', () => {
+  /** Drives a solo warrior's single round to its close, given optional overrides on the round's
+   *  draws, answering `DP-RETREAT` with `stay` (the only other decision his uncontested round
+   *  asks) and returning the whole `StepResult` — a test can read the hero's resolved die value
+   *  or faces off `roundProgress` (spec §10.8's committed line), and the round's own `prngState`
+   *  off `state`, without a full multi-round `runToOutcome` (which cannot be compared draw-for-
+   *  draw across two runs once an override changes which round the fight ends on). Band 0 at
+   *  `currentWillpower: 5` rolls **two** d6 (`HERO_BOARDS.warrior.dieCounts`), so the round's
+   *  first two draws (index 0, 1) are the warrior's whole hand; a solo warrior with no items and
+   *  no archer resolves — hero row, then the creature's row (R4) — to `done` off this one answer. */
+  function runWarriorRound(
+    overrides: (DieOverride | null)[] = [],
+  ): Extract<StepResult, { kind: 'done' | 'ready' }> {
+    const state: BattleState = {
+      ...makeState({ heroes: [makeHero('warrior', { currentWillpower: 5 })] }),
+      roundDieOverrides: overrides,
+    };
+    let result = step(state);
+    if (result.kind !== 'awaiting' || result.at.id !== 'DP-RETREAT') {
+      throw new Error('expected DP-RETREAT first');
+    }
+    result = step(result.state, {
+      id: 'DP-RETREAT',
+      value: 'stay',
+      answerer: 'human',
+      rationale: { kind: 'human' },
+    });
+    if (result.kind === 'awaiting') throw new Error('expected the round to finish uncontested');
+    return result;
+  }
+
+  it('lets an override replace a drawn face, and the round settles on the overridden value', () => {
+    // Overriding both of the warrior's draws pins his resolved value exactly — asserting against
+    // a *natural* roll would be coincidence-prone (the un-overridden die can still be the larger
+    // of the two and win `resolveDieValue`'s max, as it did for the seed this suite pins).
+    const overridden = runWarriorRound([
+      { value: 1, replacedValue: -1 },
+      { value: 1, replacedValue: -1 },
+    ]);
+    expect(overridden.roundProgress.heroes[0]?.dieValue).toBe(1);
+    expect(overridden.roundProgress.heroes[0]?.diceFaces).toEqual([1, 1]);
+  });
+
+  it('advances the PRNG identically whether or not a draw is overridden — the app draws regardless', () => {
+    const natural = runWarriorRound();
+    const overridden = runWarriorRound([{ value: 1, replacedValue: -1 }]);
+    // Same round, same participants, same number of draws either way — only the face handed back
+    // at index 0 differs, never how far the PRNG stream advances to produce it.
+    expect(overridden.state.prngState).toBe(natural.state.prngState);
+  });
+
+  it('resets to `[]` when the round commits, exactly like `roundAnswers`', () => {
+    const result = runWarriorRound([{ value: 3, replacedValue: -1 }]);
+    expect(result.state.roundDieOverrides).toEqual([]);
+    expect(result.state.roundAnswers).toEqual([]);
+  });
+
+  it('lets an unoverridden draw (a `null` hole) fall through to the natural roll', () => {
+    const natural = runWarriorRound();
+    const naturalFirstFace = natural.roundProgress.heroes[0]?.diceFaces[0];
+    // Only the second draw is overridden; the first must fall through to the same natural face.
+    const result = runWarriorRound([null, { value: 6, replacedValue: -1 }]);
+    expect(result.roundProgress.heroes[0]?.diceFaces).toEqual([naturalFirstFace, 6]);
   });
 });
 

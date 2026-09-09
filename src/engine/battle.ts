@@ -118,6 +118,31 @@ export interface BattleState {
    * (spec §5.2's within-round replay, made concrete).
    */
   roundAnswers: Answer[];
+  /**
+   * Overrides to individual die draws this round, indexed by **draw order** — the 0th entry is
+   * this round's first die rolled, whether it belongs to a hero's row or the creature's — not by
+   * decision index, because most draws (an ordinary hero's dice) never pause the engine at all
+   * (spec §10.7: only the archer's does, via `DP-ARCHER-STOP`). `[]` between rounds, exactly like
+   * `roundAnswers`, and edited the same direct way `dieTrainWaits`/the round number are (spec
+   * §10.4/§10.6): the table changing its mind about a die is not a decision point, so it never
+   * goes through `step`'s `answer` argument — it is set on the state and `step` is simply called
+   * again, which replays the round and lets `drawDie` (below) pick it up in position. A `null`
+   * hole is "not overridden": that draw still comes from the PRNG stream, which is deterministic
+   * on the same prior state and so needs no stored value at all (spec §10.4's "the app draws
+   * regardless" — every draw happens whether or not it is later replaced).
+   */
+  roundDieOverrides: (DieOverride | null)[];
+}
+
+/**
+ * One overridden die (spec §10.4): `value` is what the table actually used, `replacedValue` the
+ * app's own draw it stood in for — stored explicitly so a later replay of this round never has to
+ * re-derive which the table meant, the way it would if only `value` survived and a shifted
+ * decision sequence caused the same array index to line up with a different die.
+ */
+export interface DieOverride {
+  value: number;
+  replacedValue: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -165,6 +190,24 @@ export interface RoundProgressHero {
   runeStones: boolean;
   /** `null` = has not rolled yet, so only an expectation is available for him. */
   dieValue: number | null;
+  /**
+   * His individual *kept* dice, in draw order (spec §10.7's die train) — `[]` until his row has
+   * rolled. The archer keeps exactly one however many he drew and discarded via `DP-ARCHER-STOP`,
+   * which already pauses the engine on each of those in turn; this is for everyone else, whose row
+   * rolls in one uninterrupted engine step, so the sheet has to read the dice back afterward rather
+   * than watch them land.
+   */
+  diceFaces: number[];
+  /** Which die `diceFaces` are — a hero never mixes d6 and the black die within one row (spec
+   *  §10.5's `DP-RUNESTONE` picks one for the whole roll). `null` alongside `diceFaces` until he
+   *  has rolled. */
+  diceFacesDie: Die | null;
+  /**
+   * The round-wide draw index (`BattleState.roundDieOverrides`' own indexing) of `diceFaces[0]` —
+   * `null` until he has rolled. Lets the sheet address an individual already-landed die by absolute
+   * position without having summed up every other hero's dice count itself.
+   */
+  diceFacesStartIndex: number | null;
 }
 
 /**
@@ -188,6 +231,15 @@ export interface RoundProgress {
   /** +4 per ally, unconditional and attached to no hero (spec §4.5). */
   allyBonus: number;
   creature: RoundProgressCreature;
+  /**
+   * How many individual dice this round has drawn so far — the die train's own read on "where in
+   * the row am I" (spec §10.7). `ui/round-sheet.ts` uses it to fast-forward a *local* copy of the
+   * round-start `prngState` to the current moment (one `rng.next` per draw, die-type-agnostic,
+   * since `dice.ts`'s `rollDie` consumes exactly one `next()` regardless of which die), so it can
+   * preview a row's upcoming faces without duplicating `battle.ts`'s own die-count/rune-stone
+   * rules to guess at them.
+   */
+  drawIndex: number;
 }
 
 // Every variant carries `roundProgress` (spec §10.2's round-sheet reads it to know which heroes'
@@ -425,8 +477,33 @@ interface RoundLoopState {
   wizardFlipUsed: boolean;
   /** Resolved die value per hero, filled in as `R3` walks the hero order. */
   dieValues: Map<HeroKind, number>;
+  /** His kept dice and where they start in draw order (spec §10.7's die train) — set together,
+   *  right when `R3` settles a hero's row, alongside `dieValues`. */
+  diceFaces: Map<HeroKind, number[]>;
+  diceFacesDie: Map<HeroKind, Die>;
+  diceFacesStartIndex: Map<HeroKind, number>;
   /** `null` until `R4` rolls; the creature rolls after every hero (spec §10.8's `creature —`). */
   creatureDieValue: number | null;
+  /** This round's overrides, copied in from `BattleState.roundDieOverrides` at the top of `step`
+   *  (spec §10.4) — read-only here, consulted by draw order as `drawDie` advances `drawIndex`. */
+  dieOverrides: (DieOverride | null)[];
+  /** How many dice `drawDie` has drawn so far this round; also exposed on `RoundProgress`. */
+  drawIndex: number;
+}
+
+/**
+ * Draws one die (spec §10.4): the PRNG always advances — "the app draws regardless, so the seed
+ * still describes the battle" — and an override recorded at this draw's position silently
+ * replaces the value handed back, exactly the way a retyped die would read on the sheet. This is
+ * the *only* site `rollDie` is called from inside the round loop, so every individual die drawn —
+ * a hero's own dice, the archer's one-at-a-time draws, the creature's — passes through it.
+ */
+function drawDie(loop: RoundLoopState, die: Die): number {
+  const [face, nextPrng] = rollDie(die, loop.prngState);
+  loop.prngState = nextPrng;
+  const override = loop.dieOverrides[loop.drawIndex] ?? null;
+  loop.drawIndex += 1;
+  return override !== null ? override.value : face;
 }
 
 function helmActiveFor(hero: HeroState): boolean {
@@ -448,12 +525,16 @@ function roundProgressOf(loop: RoundLoopState): RoundProgress {
         helmActive: helmActiveFor(hero),
         runeStones: hero.items.runeStones,
         dieValue: loop.dieValues.get(hero.kind) ?? null,
+        diceFaces: loop.diceFaces.get(hero.kind) ?? [],
+        diceFacesDie: loop.diceFacesDie.get(hero.kind) ?? null,
+        diceFacesStartIndex: loop.diceFacesStartIndex.get(hero.kind) ?? null,
       })),
     creature: {
       strength: loop.creature.strength,
       strModifier: loop.creature.strModifier,
       dieValue: loop.creatureDieValue,
     },
+    drawIndex: loop.drawIndex,
   };
 }
 
@@ -528,8 +609,7 @@ function* rollHeroRow(
   const keptFaces: number[] = [];
   let diceRolled = 0;
   while (diceRolled < diceCount) {
-    const [face, nextPrng] = rollDie(die, loop.prngState);
-    loop.prngState = nextPrng;
+    const face = drawDie(loop, die);
     diceRolled += 1;
     const diceRemaining = diceCount - diceRolled;
 
@@ -646,7 +726,11 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
   for (const hero of loop.heroes) {
     if (!hero.participating) continue;
 
-    const { faces } = yield* rollHeroRow(loop, hero);
+    const facesStartIndex = loop.drawIndex;
+    const { die: rolledDie, faces } = yield* rollHeroRow(loop, hero);
+    loop.diceFaces.set(hero.kind, faces);
+    loop.diceFacesDie.set(hero.kind, rolledDie);
+    loop.diceFacesStartIndex.set(hero.kind, facesStartIndex);
     const helmActive = helmActiveFor(hero);
     const resolvedValue = resolveDieValue(faces, helmActive);
 
@@ -712,9 +796,7 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
   const creatureDiceCount = diceCountForWillpower(loop.creature.dice, creatureEffWp);
   const creatureFaces: number[] = [];
   for (let i = 0; i < creatureDiceCount; i += 1) {
-    const [face, nextPrng] = rollDie(loop.creature.dice.die, loop.prngState);
-    loop.prngState = nextPrng;
-    creatureFaces.push(face);
+    creatureFaces.push(drawDie(loop, loop.creature.dice.die));
   }
   const creatureDieValue = resolveDieValue(creatureFaces, true);
   loop.creatureDieValue = creatureDieValue;
@@ -852,7 +934,12 @@ export function step(state: BattleState, answer?: Answer): StepResult {
     log: [],
     wizardFlipUsed: false,
     dieValues: new Map(),
+    diceFaces: new Map(),
+    diceFacesDie: new Map(),
+    diceFacesStartIndex: new Map(),
     creatureDieValue: null,
+    dieOverrides: state.roundDieOverrides,
+    drawIndex: 0,
   };
   const generator = runRound(loop);
 
@@ -886,6 +973,15 @@ export function step(state: BattleState, answer?: Answer): StepResult {
     prngState: result.prngState,
     round,
     roundAnswers: [],
+    // `roundDieOverrides` resets exactly like `roundAnswers`, and for the same reason: both are
+    // scratch state for the round *in progress*, not its permanent record. §10.4's "stored…in the
+    // log" is not `LogEntry[]` here — `LogEntry` is decision-point-shaped, and a die draw is never
+    // a decision point (spec §10.4's whole point is that it draws regardless of the table). The
+    // override survives the round boundary as `DieOverride`/`natural` on `RoundProgress`
+    // (`round-sheet.ts`'s `dieTrainReveal`), which the frozen round sheet already reads from; a
+    // *permanent* history entry for it belongs to ticket 17 (log/outcome rendering), which decides
+    // how a committed round's marginal lines are represented at all.
+    roundDieOverrides: [],
     log: [...state.log, ...result.log],
     outcome: result.outcome,
   };
@@ -960,6 +1056,7 @@ const KNOWN_TOP_LEVEL_FIELDS = new Set<keyof BattleState>([
   'policy',
   'log',
   'roundAnswers',
+  'roundDieOverrides',
 ]);
 
 /**
@@ -1026,6 +1123,9 @@ export function loadBattleState(raw: unknown): LoadResult {
         : { itemsPolicy: 'auto', shieldThreshold: 5, brewThreshold: 3, strengthThreshold: 1 },
     log: Array.isArray(record.log) ? (record.log as LogEntry[]) : [],
     roundAnswers: Array.isArray(record.roundAnswers) ? (record.roundAnswers as Answer[]) : [],
+    roundDieOverrides: Array.isArray(record.roundDieOverrides)
+      ? (record.roundDieOverrides as (DieOverride | null)[])
+      : [],
   };
 
   return { state, warnings, readOnly };

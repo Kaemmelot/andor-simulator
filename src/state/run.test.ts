@@ -7,7 +7,12 @@ import { autoRunStopping, manualStopping, toLogEntry, toStoredAggregate } from '
 /** An empty round-as-it-stands, for decision points these tests build by hand: no hero has rolled
  *  and the creature has not either (`RoundProgress.creature`, spec §10.2's last row). */
 function emptyRoundProgress(heroes: RoundProgressHero[] = []): RoundProgress {
-  return { heroes, allyBonus: 0, creature: { strength: 0, strModifier: 0, dieValue: null } };
+  return {
+    heroes,
+    allyBonus: 0,
+    creature: { strength: 0, strModifier: 0, dieValue: null },
+    drawIndex: 0,
+  };
 }
 
 describe('manualStopping', () => {

@@ -78,6 +78,7 @@ export function createDefaultBattleState(seed: number): BattleState {
     },
     log: [],
     roundAnswers: [],
+    roundDieOverrides: [],
   };
   return reseed(template, seed);
 }

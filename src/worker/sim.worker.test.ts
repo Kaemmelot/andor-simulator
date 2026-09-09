@@ -58,6 +58,7 @@ function makeTemplate(overrides: Partial<BattleState> = {}): BattleState {
     policy: { itemsPolicy: 'auto', shieldThreshold: 5, brewThreshold: 3, strengthThreshold: 1 },
     log: [],
     roundAnswers: [],
+    roundDieOverrides: [],
     ...overrides,
   };
 }

@@ -15,19 +15,27 @@ import {
   buildRows,
   committedHeroesValue,
   defaultAnswerFor,
+  dieTrainReveal,
   findAnswerIndex,
   creatureRowValue,
   heroRowValue,
   isBlocking,
+  legalDieValues,
   peekCurrentDecision,
   rewindIndexForRow,
   sheetMemoryFromAnswers,
+  withDieOverride,
 } from './round-sheet';
 
 /** An empty round-as-it-stands, for decision points these tests build by hand: no hero has rolled
  *  and the creature has not either (`RoundProgress.creature`, spec §10.2's last row). */
 function emptyRoundProgress(heroes: RoundProgressHero[] = []): RoundProgress {
-  return { heroes, allyBonus: 0, creature: { strength: 0, strModifier: 0, dieValue: null } };
+  return {
+    heroes,
+    allyBonus: 0,
+    creature: { strength: 0, strModifier: 0, dieValue: null },
+    drawIndex: 0,
+  };
 }
 
 function makeHero(kind: HeroKind, overrides: Partial<HeroState> = {}): HeroState {
@@ -268,6 +276,7 @@ describe('buildRows', () => {
       {
         allyBonus: 0,
         creature: { strength: 0, strModifier: 0, dieValue: null },
+        drawIndex: 0,
         heroes: [
           {
             hero: 'warrior',
@@ -278,6 +287,9 @@ describe('buildRows', () => {
             helmActive: false,
             runeStones: false,
             dieValue: 7,
+            diceFaces: [7],
+            diceFacesDie: 'd6',
+            diceFacesStartIndex: 0,
           },
           {
             hero: 'wizard',
@@ -288,6 +300,9 @@ describe('buildRows', () => {
             helmActive: false,
             runeStones: false,
             dieValue: null,
+            diceFaces: [],
+            diceFacesDie: null,
+            diceFacesStartIndex: null,
           },
         ],
       },
@@ -494,6 +509,7 @@ describe('heroRowValue and creatureRowValue', () => {
         heroes: [],
         allyBonus: 0,
         creature: { strength: 2, strModifier: 1, dieValue: 9 },
+        drawIndex: 0,
       }),
     ).toBe(12);
   });
@@ -584,5 +600,102 @@ describe('rewindIndexForRow (spec §10.6: tapping a resolved row)', () => {
     );
     if (reopened.kind !== 'awaiting') throw new Error('expected the round still in progress');
     expect(dieLanded(reopened.state)).toBeNull();
+  });
+});
+
+describe('legalDieValues (spec §10.7)', () => {
+  it('offers six chips for a d6, one per face', () => {
+    expect(legalDieValues('d6')).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+
+  it('offers four chips for the black die, one per value, not one per face', () => {
+    // Physical faces are 6, 6, 8, 10, 10, 12 — the two repeats collapse to one chip each.
+    expect(legalDieValues('black')).toEqual([6, 8, 10, 12]);
+  });
+});
+
+describe('dieTrainReveal (spec §10.7, ticket 16)', () => {
+  const human = { answerer: 'human' as const, rationale: { kind: 'human' as const } };
+
+  it('is null before this hero has rolled at all', () => {
+    const state = makeState([makeHero('warrior')]);
+    const result = step(state);
+    if (result.kind !== 'awaiting' || result.at.id !== 'DP-RETREAT') {
+      throw new Error('expected DP-RETREAT first');
+    }
+    expect(dieTrainReveal(result.at.roundProgress, 'warrior', [])).toBeNull();
+  });
+
+  it('reveals a resolved row`s individual dice, in draw order', () => {
+    // A hero carrying brew is offered `DP-BREW` right after his dice land — the first moment his
+    // `RoundProgressHero.diceFaces` are populated.
+    const hero = makeHero('warrior', {
+      items: { helm: false, runeStones: false, brewPortions: 1, shieldUses: 0, herbs: [] },
+    });
+    const state = makeState([hero]);
+    const result = step(state, { id: 'DP-RETREAT', value: 'stay', ...human });
+    if (result.kind !== 'awaiting' || result.at.id !== 'DP-BREW') {
+      throw new Error('expected DP-BREW next');
+    }
+    const progressHero = result.at.roundProgress.heroes.find((h) => h.hero === 'warrior');
+    if (progressHero === undefined) throw new Error('expected the warrior in roundProgress');
+    expect(progressHero.diceFaces.length).toBeGreaterThan(0);
+
+    const reveal = dieTrainReveal(result.at.roundProgress, 'warrior', []);
+    expect(reveal).toHaveLength(progressHero.diceFaces.length);
+    expect(reveal?.map((d) => d.drawIndex)).toEqual(
+      progressHero.diceFaces.map((_, i) => (progressHero.diceFacesStartIndex ?? 0) + i),
+    );
+    for (const [i, die] of (reveal ?? []).entries()) {
+      expect(die.die).toBe('d6');
+      expect(die.override).toBeNull();
+      expect(die.natural).toBe(progressHero.diceFaces[i]);
+    }
+  });
+
+  it('reports an override`s replaced value as `natural`, not the overridden face', () => {
+    const hero = makeHero('warrior', {
+      items: { helm: false, runeStones: false, brewPortions: 1, shieldUses: 0, herbs: [] },
+    });
+    const overridden: BattleState = {
+      ...makeState([hero]),
+      roundDieOverrides: [{ value: 6, replacedValue: 2 }],
+    };
+    const result = step(overridden, { id: 'DP-RETREAT', value: 'stay', ...human });
+    if (result.kind !== 'awaiting' || result.at.id !== 'DP-BREW') {
+      throw new Error('expected DP-BREW next');
+    }
+    const reveal = dieTrainReveal(result.at.roundProgress, 'warrior', [
+      { value: 6, replacedValue: 2 },
+    ]);
+    expect(reveal?.[0]).toEqual({ drawIndex: 0, die: 'd6', natural: 2, override: 6 });
+  });
+
+  it('is null for a hero the round progress does not carry at all', () => {
+    expect(dieTrainReveal(emptyRoundProgress(), 'warrior', [])).toBeNull();
+  });
+});
+
+describe('withDieOverride (spec §10.4)', () => {
+  it('sets an override at an arbitrary index, padding with `null` holes', () => {
+    const state = makeState();
+    const overrides = withDieOverride(state, 2, 6, 3);
+    expect(overrides).toEqual([null, null, { value: 6, replacedValue: 3 }]);
+  });
+
+  it('clears an override back to a `null` hole without disturbing its neighbours', () => {
+    const state = { ...makeState(), roundDieOverrides: withDieOverride(makeState(), 1, 5, 2) };
+    const cleared = withDieOverride(state, 1, null, 2);
+    expect(cleared).toEqual([null, null]);
+  });
+
+  it('leaves earlier overrides in place when a later one is set', () => {
+    const first = withDieOverride(makeState(), 0, 4, 1);
+    const state = { ...makeState(), roundDieOverrides: first };
+    const both = withDieOverride(state, 1, 6, 3);
+    expect(both).toEqual([
+      { value: 4, replacedValue: 1 },
+      { value: 6, replacedValue: 3 },
+    ]);
   });
 });

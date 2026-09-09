@@ -18,15 +18,19 @@
   import {
     activeRowHero,
     buildRows,
+    chooseDie,
     committedHeroesValue,
     creatureRowValue,
     defaultAnswerFor,
+    dieTrainReveal,
     findAnswerIndex,
     heroRowValue,
     isBlocking,
+    legalDieValues,
     peekCurrentDecision,
     rewindIndexForRow,
     sheetMemoryFromAnswers,
+    type DieTrainDie,
     type RoundSheetHeroRow,
     type SheetMemory,
   } from './round-sheet';
@@ -97,12 +101,33 @@
   let headExpanded = $state(untrack(() => initialHeadExpanded));
   let announcement = $state('');
 
+  // The die train's reveal (spec §10.7, ticket 16): with the train waiting, a row that has just
+  // resolved is not immediately handed to the operator as done — its individual dice are stepped
+  // through one at a time first (`dieTrainReveal` reads them back off the row's own
+  // `RoundProgressHero.diceFaces`, already landed; see `round-sheet.ts`'s module doc for why this
+  // is a *reveal*, not a look-ahead). `revealHero` is the row currently being stepped through;
+  // `null` means no reveal is in progress and the sheet behaves exactly as ticket 15 left it.
+  let revealHero = $state<HeroKind | null>(null);
+  let revealCursor = $state(0);
+
   // Focus targets for the focus contract (spec §10.5, §13.10). A blocking moment moves focus:
-  // `Next` to the live row's heading, the archer's roll-again/stop to its own control, and the
-  // last row resolving to `Apply`.
+  // `Next` to the live row's heading, the archer's roll-again/stop to its own control, a die
+  // train reveal to its own chip group, and the last row resolving to `Apply`.
   let rowHeadings = $state<Partial<Record<HeroKind, HTMLButtonElement>>>({});
   let archerControl = $state<HTMLButtonElement | null>(null);
   let applyControl = $state<HTMLButtonElement | null>(null);
+  let trainChipGroups = $state<Partial<Record<number, HTMLElement>>>({});
+
+  /** Moves DOM focus into a die's chip group (spec §10.5/§13.10's "moves focus into that die's
+   *  chip group") — onto the *checked* radio, per the roving-tabindex `radiogroup` pattern the
+   *  chips otherwise already follow (each chip's own `tabindex` is `0` only when selected), not
+   *  onto the group wrapper itself. The wrapper carries `tabindex="-1"` so it is reachable via
+   *  `bind:this` and digit-key handling but is never where focus should land. */
+  function focusDieChipGroup(groupIndex: number): void {
+    trainChipGroups[groupIndex]
+      ?.querySelector<HTMLButtonElement>('[role="radio"][aria-checked="true"]')
+      ?.focus();
+  }
 
   // A round change the sheet did not itself cause (a step back, a reloaded battle, a mode switch)
   // has to drop the live round's progress, or dice from a round that has already ended would keep
@@ -123,6 +148,12 @@
   const memory = $derived(frozen?.memory ?? liveMemory);
   const roundHeroes = $derived(frozen?.heroes ?? battleState.heroes);
   const progress = $derived(frozen?.progress ?? latestProgress);
+  /** The row currently being revealed, one die at a time (spec §10.7) — `null` outside a reveal. */
+  const revealDice = $derived(
+    revealHero === null || progress === null
+      ? null
+      : dieTrainReveal(progress, revealHero, battleState.roundDieOverrides),
+  );
   const rows = $derived(
     frozen?.rows ??
       buildRows(
@@ -271,10 +302,76 @@
     if (live !== null) rowHeadings[live]?.focus();
   }
 
+  /** Starts revealing `hero`'s row one die at a time (spec §10.7), moving focus into the first
+   *  chip group — the die train's own blocking moment (spec §10.5, §13.10). No-op (and `settle`
+   *  runs immediately, exactly as ticket 15 did) unless the train is waiting and the row actually
+   *  rolled anything to reveal — a rune-stone hero's or the creature's row has nothing here
+   *  (`dieTrainReveal`'s own doc explains why), so it is never worth blocking on. */
+  async function beginRevealOrSettle(hero: HeroKind | null): Promise<void> {
+    const dice = hero === null || !battleState.dieTrainWaits ? null : (revealDiceFor(hero) ?? null);
+    if (hero === null || dice === null || dice.length === 0) {
+      void settle(hero);
+      return;
+    }
+    revealHero = hero;
+    revealCursor = 0;
+    await tick();
+    focusDieChipGroup(dice[0]?.drawIndex ?? 0);
+  }
+
+  /** `dieTrainReveal` needs the row's own `RoundProgress`, which only exists live as `progress` —
+   *  reading it as a plain function (rather than through the `$derived` above, which lags a tick
+   *  behind `revealHero` being set) is what lets `beginRevealOrSettle` decide synchronously
+   *  whether there is anything to reveal at all. */
+  function revealDiceFor(hero: HeroKind): DieTrainDie[] | null {
+    return progress === null ? null : dieTrainReveal(progress, hero, battleState.roundDieOverrides);
+  }
+
+  /** "Tapping any die starts the train from there" (spec §10.7) and "every landed die is
+   *  tap-to-edit" (§10.3) — the same reveal the train itself steps through, just opened directly
+   *  on the tapped die instead of at index 0. Positioned exactly like `beginRevealOrSettle`, but
+   *  never falls through to `settle`: a die already landed has nothing left to auto-resolve, and
+   *  tapping it is itself the decision to reopen it, regardless of whether the per-battle toggle
+   *  is waiting (§10.3's "editable until Apply" applies whether or not the train blocks). */
+  function startTrainAt(hero: HeroKind, cursor: number): void {
+    if (readOnly) return;
+    revealHero = hero;
+    revealCursor = cursor;
+    void tick().then(() => {
+      const dice = revealDiceFor(hero) ?? [];
+      focusDieChipGroup(dice[cursor]?.drawIndex ?? 0);
+    });
+  }
+
+  /** Sets or clears the override for the reveal's current die (spec §10.4), then advances the
+   *  cursor to the next die — or, on the last one, ends the reveal and runs the settle the reveal
+   *  had deferred. Choosing the die's own `natural` value clears any override back to a hole
+   *  rather than storing a redundant one, so accepting a die and never having touched it stay
+   *  indistinguishable in `roundDieOverrides` (spec §10.4 only calls an *actual* replacement an
+   *  override). This is also what `Enter`/`Space` on the pre-filled chip does — it is a normal
+   *  radiogroup selection of the value already checked, nothing bespoke for "skip." */
+  async function chooseTrainDie(hero: HeroKind, die: DieTrainDie, value: number): Promise<void> {
+    onEditBattleState((s) => ({
+      ...s,
+      roundDieOverrides: chooseDie(s, die.drawIndex, die.natural, value),
+    }));
+
+    const dice = revealDiceFor(hero) ?? [];
+    if (revealCursor + 1 < dice.length) {
+      revealCursor += 1;
+      await tick();
+      focusDieChipGroup(dice[revealCursor]?.drawIndex ?? 0);
+      return;
+    }
+    revealHero = null;
+    revealCursor = 0;
+    void settle(hero);
+  }
+
   function next(): void {
     const startHero = activeRowHero(rows);
     pumpUntilResolved(startHero);
-    void settle(startHero);
+    void beginRevealOrSettle(startHero);
   }
 
   /** Spec §10.6's "tapping a hero's row makes it the current row" — which hero rolls next needs no
@@ -283,7 +380,7 @@
    *  to before that row's die landed (`rewindIndexForRow`), which discards what came after it
    *  exactly as any other within-round reanswer does (spec §10.3). */
   function selectRow(hero: HeroKind): void {
-    if (readOnly) return;
+    if (readOnly || revealHero !== null) return;
     const row = rows.find((r) => r.hero === hero);
     if (row === undefined || row.state === 'current') return;
     if (row.state === 'done') {
@@ -310,7 +407,10 @@
     matches: (point: DecisionPoint) => boolean,
     answer: Answer,
   ): void {
-    if (readOnly) return;
+    // A row affordance stays inert mid-reveal (spec §10.7): the reveal is itself a blocking
+    // moment, and answering another decision out from under it would leave `revealHero` pointing
+    // at a row the round has since moved past.
+    if (readOnly || revealHero !== null) return;
     const at =
       currentDecision !== null && matches(currentDecision)
         ? undefined
@@ -336,6 +436,7 @@
   }
 
   function answerArcherStop(value: 'stop' | 'continue'): void {
+    if (revealHero !== null) return;
     const hero = activeRowHero(rows);
     if (!submit({ id: 'DP-ARCHER-STOP', value, answerer: 'human', rationale: { kind: 'human' } })) {
       pumpUntilResolved(hero);
@@ -554,6 +655,49 @@
     {/if}
   </div>
 
+  <!-- The die train's chip radiogroup (spec §10.7, §13.10): a closed set of alternatives, not a
+       scale — the black die's four value-chips (`6, 8, 10, 12`) versus the track's twenty
+       positions is the instructive pair the spec draws (§13.10). The radiogroup's own built-in
+       announcement of a chip's position ("6, 3 von 4") *is* the number-key mapping below, so
+       nothing here narrates it separately. Shared between the archer's live control and the
+       post-hoc reveal, which is the entire reason it is a snippet rather than duplicated markup. -->
+  {#snippet dieChips(
+    die: 'd6' | 'black',
+    selected: number,
+    groupLabel: string,
+    groupIndex: number,
+    onChoose: (value: number) => void,
+  )}
+    {@const values = legalDieValues(die)}
+    <div
+      role="radiogroup"
+      aria-label={groupLabel}
+      class="flex flex-wrap gap-1"
+      bind:this={trainChipGroups[groupIndex]}
+      tabindex="-1"
+      onkeydown={(e) => {
+        const position = Number(e.key);
+        if (!Number.isInteger(position) || position < 1 || position > values.length) return;
+        const value = values[position - 1];
+        if (value !== undefined) onChoose(value);
+      }}
+    >
+      {#each values as value (value)}
+        <button
+          type="button"
+          role="radio"
+          aria-checked={value === selected}
+          tabindex={value === selected ? 0 : -1}
+          class="selector-tab"
+          class:font-bold={value === selected}
+          onclick={() => onChoose(value)}
+        >
+          {value}
+        </button>
+      {/each}
+    </div>
+  {/snippet}
+
   <!-- The sheet (spec §10.2): one row per participating hero, the creature last. -->
   <div class="flex flex-col divide-y divide-(--color-rule)">
     {#each rows as row (row.hero)}
@@ -581,8 +725,26 @@
         <span class="nums">{rowStateLabel(row)}</span>
       </div>
       {#if row.state === 'current' && cd?.id === 'DP-ARCHER-STOP' && cd.hero === row.hero}
+        {@const archerDrawIndex = cd.roundProgress.drawIndex - 1}
+        {@const archerOverride = battleState.roundDieOverrides[archerDrawIndex] ?? null}
         <div class="flex flex-wrap items-center gap-2 py-2 pl-4 text-sm">
-          <span class="nums">{cd.die}</span>
+          {@render dieChips(
+            'd6',
+            archerOverride !== null ? archerOverride.value : cd.die,
+            m.round_sheet_die_train_group_label({
+              hero: heroLabel(row.hero),
+              index: 1,
+              count: 1,
+            }),
+            archerDrawIndex,
+            (value) => {
+              const natural = archerOverride !== null ? archerOverride.replacedValue : cd.die;
+              onEditBattleState((s) => ({
+                ...s,
+                roundDieOverrides: chooseDie(s, archerDrawIndex, natural, value),
+              }));
+            },
+          )}
           <button
             type="button"
             class="selector-tab"
@@ -595,6 +757,62 @@
             {m.round_sheet_archer_stop()}
           </button>
         </div>
+      {/if}
+      {#if revealHero === row.hero && revealDice !== null}
+        {@const die = revealDice[revealCursor]}
+        {#if die !== undefined}
+          <div class="flex flex-wrap items-center gap-2 py-2 pl-4 text-sm">
+            <span class="text-(--color-ink-soft)">
+              {m.round_sheet_die_train_group_label({
+                hero: heroLabel(row.hero),
+                index: revealCursor + 1,
+                count: revealDice.length,
+              })}
+            </span>
+            {@render dieChips(
+              die.die,
+              die.override ?? die.natural,
+              m.round_sheet_die_train_group_label({
+                hero: heroLabel(row.hero),
+                index: revealCursor + 1,
+                count: revealDice.length,
+              }),
+              die.drawIndex,
+              (value) => void chooseTrainDie(row.hero, die, value),
+            )}
+          </div>
+        {/if}
+      {/if}
+      {#if revealHero !== row.hero}
+        {@const landedDice =
+          progress === null
+            ? null
+            : dieTrainReveal(progress, row.hero, battleState.roundDieOverrides)}
+        {#if landedDice !== null && landedDice.length > 0}
+          <!-- Tap-to-edit (spec §10.3, §10.7's "tapping any die starts the train from there"):
+               every landed die stays a tap target for the rest of the round, whether or not the
+               train waited for it originally — tapping one reopens the reveal positioned there,
+               and `chooseTrainDie` carries the train forward through the rest of the row exactly
+               as if it had stopped there in the first place. -->
+          <div class="flex flex-wrap items-center gap-1 py-1 pl-4 text-xs">
+            {#each landedDice as die, i (die.drawIndex)}
+              <button
+                type="button"
+                class="selector-tab"
+                disabled={readOnly}
+                aria-label={m.round_sheet_die_train_edit_label({
+                  hero: heroLabel(row.hero),
+                  index: i + 1,
+                  count: landedDice.length,
+                  value: die.override ?? die.natural,
+                })}
+                onclick={() => startTrainAt(row.hero, i)}
+              >
+                {die.override ?? die.natural}
+              </button>
+            {/each}
+          </div>
+        {/if}
       {/if}
 
       <!-- Row affordances (spec §10.5): "tappable whenever" — reachable whether the round is
@@ -744,7 +962,9 @@
         </button>
       {/if}
     {:else if currentDecision !== null}
-      <button type="button" class="selector-tab" onclick={next}>{m.round_sheet_next()}</button>
+      <button type="button" class="selector-tab" disabled={revealHero !== null} onclick={next}>
+        {m.round_sheet_next()}
+      </button>
     {/if}
   </div>
 
