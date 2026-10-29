@@ -329,7 +329,7 @@ describe('die overrides', () => {
   it('lets an override replace a drawn face, and the round settles on the overridden value', () => {
     // Overriding both of the warrior's draws pins his resolved value exactly — asserting against
     // a *natural* roll would be coincidence-prone (the un-overridden die can still be the larger
-    // of the two and win `resolveDieValue`'s max, as it did for the seed this suite pins).
+    // of the two and win `resolveValue`'s max, as it did for the seed this suite pins).
     const overridden = runWarriorRound([
       { value: 1, replacedValue: -1 },
       { value: 1, replacedValue: -1 },

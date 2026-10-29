@@ -1,9 +1,10 @@
 // Die rolling on top of rng — see spec §5.10. All of §7's fiddly arithmetic in one place, kept
 // separate from `battle` and testable alone: resolving a willpower row into a dice count, rolling
-// it, and resolving a hero's die value with the helm, the brew doubling and the wizard's flip.
+// a die, the brew doubling and the wizard's flip. Resolving a hand with the helm is
+// `expectations.resolveValue`, shared with the exact enumerations.
 
 import { type Die, type DiceTable } from './domain';
-import { DIE_FACES, resolveValue } from './expectations';
+import { DIE_FACES } from './expectations';
 import { type PrngState, next } from './rng';
 
 /** Which willpower band (0, 1, 2) a value falls in — GAME_RULES.md §6, §9: 1–6, 7–13, 14–20. */
@@ -38,22 +39,6 @@ export function rollDie(die: Die, prngState: PrngState): [face: number, next: Pr
   return [face, nextState];
 }
 
-/** `count` dice of `die`, rolled simultaneously (a non-archer hero, or the creature). */
-export function rollDice(
-  die: Die,
-  count: number,
-  prngState: PrngState,
-): [faces: number[], next: PrngState] {
-  const faces: number[] = [];
-  let state = prngState;
-  for (let i = 0; i < count; i += 1) {
-    const [face, nextState] = rollDie(die, state);
-    faces.push(face);
-    state = nextState;
-  }
-  return [faces, state];
-}
-
 const D6_OPPOSITE: Record<number, number> = { 1: 6, 6: 1, 2: 5, 5: 2, 3: 4, 4: 3 };
 // Physical faces are 6–10, 6–10, 8–12 (GAME_RULES.md §6.4); the two 6s and two 10s are
 // interchangeable by value, so the flip is defined value-to-value, not face-to-face.
@@ -67,32 +52,10 @@ export function oppositeFace(die: Die, face: number): number {
   return opposite;
 }
 
-/** The highest single die in a hand — the brew's basis, and the value with no helm. */
-export function highestSingle(faces: readonly number[]): number {
-  return Math.max(...faces);
-}
-
-/** The best sum of identical dice in a hand — the helm's, or a creature's, contribution. */
-export function bestIdenticalSum(faces: readonly number[]): number {
-  const sumsByFace = new Map<number, number>();
-  for (const face of faces) {
-    sumsByFace.set(face, (sumsByFace.get(face) ?? 0) + face);
-  }
-  return Math.max(...sumsByFace.values());
-}
-
-/**
- * A hand's resolved die value: `max(highest single, best identical sum)` with the helm or a
- * creature's innate ability (GAME_RULES.md §7, §9).
- */
-export function resolveDieValue(faces: readonly number[], identicalSumEnabled: boolean): number {
-  return resolveValue(faces, identicalSumEnabled);
-}
-
 /**
  * The witch's brew: doubles the highest single die, forfeiting any helm sum (spec §5.4, R3e;
  * GAME_RULES.md §7).
  */
 export function brewDoubledValue(faces: readonly number[]): number {
-  return 2 * highestSingle(faces);
+  return 2 * Math.max(...faces);
 }

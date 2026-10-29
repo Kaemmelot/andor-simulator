@@ -15,13 +15,8 @@ import {
   type HeroKind,
   heroDiceTable,
 } from './domain';
-import {
-  brewDoubledValue,
-  diceCountForWillpower,
-  oppositeFace,
-  resolveDieValue,
-  rollDie,
-} from './dice';
+import { brewDoubledValue, diceCountForWillpower, oppositeFace, rollDie } from './dice';
+import { resolveValue } from './expectations';
 import { type PrngState, createPrngState, next } from './rng';
 
 // ---------------------------------------------------------------------------
@@ -732,7 +727,7 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
     loop.diceFacesDie.set(hero.kind, rolledDie);
     loop.diceFacesStartIndex.set(hero.kind, facesStartIndex);
     const helmActive = helmActiveFor(hero);
-    const resolvedValue = resolveDieValue(faces, helmActive);
+    const resolvedValue = resolveValue(faces, helmActive);
 
     let dieValue = resolvedValue;
     if (hero.items.brewPortions > 0) {
@@ -798,7 +793,7 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
   for (let i = 0; i < creatureDiceCount; i += 1) {
     creatureFaces.push(drawDie(loop, loop.creature.dice.die));
   }
-  const creatureDieValue = resolveDieValue(creatureFaces, true);
+  const creatureDieValue = resolveValue(creatureFaces, true);
   loop.creatureDieValue = creatureDieValue;
   const creatureBattleValue = creatureDieValue + loop.creature.strength + loop.creature.strModifier;
 

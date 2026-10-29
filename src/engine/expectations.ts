@@ -30,7 +30,7 @@ function* enumerateOutcomes(faces: readonly number[], diceCount: number): Genera
 /**
  * A hero's or creature's resolved die value: `max(highest single, best identical sum)` when
  * identical dice may be added (the helm, or a creature's innate ability) — GAME_RULES.md §7, §9.
- * Exported for `dice` (spec §5.10), which resolves the same way for an actually-rolled hand.
+ * Exported for `battle` and `policy`, which resolve an actually-rolled hand the same way.
  */
 export function resolveValue(faces: readonly number[], identicalSumEnabled: boolean): number {
   const highestSingle = Math.max(...faces);

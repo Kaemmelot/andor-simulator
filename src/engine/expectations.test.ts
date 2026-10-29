@@ -6,6 +6,7 @@ import {
   archerOptimalStopping,
   blackDieWinsEveryShippedRow,
   expectedValue,
+  resolveValue,
 } from './expectations';
 
 // The eight expectation assertions of spec §5.10.
@@ -45,6 +46,19 @@ describe('archerOptimalStopping', () => {
 
   it('is memoised: repeated calls return the same computed value', () => {
     expect(archerOptimalStopping(4)).toEqual(archerOptimalStopping(4));
+  });
+});
+
+describe('resolveValue', () => {
+  it('is the highest single without the helm', () => {
+    expect(resolveValue([4, 3, 3], false)).toBe(4);
+  });
+
+  it('is max(highest single, best identical sum) with the helm', () => {
+    // GAME_RULES.md §7 / spec §5.10: 4/3/3 with the helm is 6, not 4.
+    expect(resolveValue([4, 3, 3], true)).toBe(6);
+    expect(resolveValue([6, 6, 6], true)).toBe(18);
+    expect(resolveValue([1, 2, 3], true)).toBe(3);
   });
 });
 

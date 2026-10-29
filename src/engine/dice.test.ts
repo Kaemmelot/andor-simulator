@@ -3,13 +3,9 @@ import { type DiceTable } from './domain';
 import { DIE_FACES } from './expectations';
 import { createPrngState, next } from './rng';
 import {
-  bestIdenticalSum,
   brewDoubledValue,
   diceCountForWillpower,
-  highestSingle,
   oppositeFace,
-  resolveDieValue,
-  rollDice,
   rollDie,
   willpowerBand,
 } from './dice';
@@ -83,31 +79,6 @@ describe('rollDie', () => {
   });
 });
 
-describe('rollDice', () => {
-  it('rolls the requested count, chaining state one `next` at a time', () => {
-    const state = createPrngState(99);
-    const [faces, finalState] = rollDice('d6', 4, state);
-    expect(faces).toHaveLength(4);
-
-    let manualState = state;
-    const manualFaces: number[] = [];
-    for (let i = 0; i < 4; i += 1) {
-      const [face, nextState] = rollDie('d6', manualState);
-      manualFaces.push(face);
-      manualState = nextState;
-    }
-    expect(faces).toEqual(manualFaces);
-    expect(finalState).toBe(manualState);
-  });
-
-  it('rolls zero dice as a no-op', () => {
-    const state = createPrngState(1);
-    const [faces, finalState] = rollDice('d6', 0, state);
-    expect(faces).toEqual([]);
-    expect(finalState).toBe(state);
-  });
-});
-
 describe('oppositeFace', () => {
   it('flips a d6 face-to-face', () => {
     expect(oppositeFace('d6', 1)).toBe(6);
@@ -126,35 +97,6 @@ describe('oppositeFace', () => {
   it('throws on a value that is not a face of the given die', () => {
     expect(() => oppositeFace('d6', 8)).toThrow();
     expect(() => oppositeFace('black', 1)).toThrow();
-  });
-});
-
-describe('highestSingle', () => {
-  it('is the largest die in the hand', () => {
-    expect(highestSingle([2, 5, 3])).toBe(5);
-    expect(highestSingle([4])).toBe(4);
-  });
-});
-
-describe('bestIdenticalSum', () => {
-  it('sums the largest group of identical dice', () => {
-    expect(bestIdenticalSum([4, 3, 3])).toBe(6);
-    expect(bestIdenticalSum([6, 6, 6])).toBe(18);
-  });
-
-  it('falls back to a single die when nothing repeats', () => {
-    expect(bestIdenticalSum([1, 2, 3])).toBe(3);
-  });
-});
-
-describe('resolveDieValue', () => {
-  it('is the highest single without the helm', () => {
-    expect(resolveDieValue([4, 3, 3], false)).toBe(4);
-  });
-
-  it('is max(highest single, best identical sum) with the helm', () => {
-    // GAME_RULES.md §7 / spec §5.10: 4/3/3 with the helm is 6, not 4.
-    expect(resolveDieValue([4, 3, 3], true)).toBe(6);
   });
 });
 
