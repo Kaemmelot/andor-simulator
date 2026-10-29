@@ -84,3 +84,6 @@ const stopReasonMessage: Record<StopReason, (params: { fights: number }) => stri
 export function stopReasonLabel(reason: StopReason, fights: number): string {
   return stopReasonMessage[reason]({ fights });
 }
+
+export { HELP_TOPICS, helpBlocks } from './help';
+export type { HelpBlock, HelpTopic, InlineRun } from './help';

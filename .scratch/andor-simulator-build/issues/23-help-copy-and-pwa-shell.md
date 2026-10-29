@@ -1,6 +1,6 @@
 # 23: Help copy and the PWA shell
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 14
 
 **What to build:** the app becomes installable, works offline, explains itself to someone who has
@@ -38,3 +38,7 @@ Spec: §15.2, §15.3, §15.4, §13.6, §9.9.
       splash never flashes white. `start_url` and `scope` derive from `import.meta.env.BASE_URL`.
 - [ ] Icons from **one SVG source**, script-generated to 192/512 PNG plus a 512 `maskable` and an
       `apple-touch-icon`. A placeholder mark (a `Cinzel` "A" on parchment) ships.
+
+## Outstanding
+
+- German terminology (and the "written from mechanics, not transcribed" check) still needs someone with the German edition. The copy was rules-checked against `GAME_RULES.md` by its author only.

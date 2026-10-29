@@ -41,6 +41,6 @@
         <circle cx={dot.x} cy={dot.y} r={dot.r} fill="currentColor" />
       {/each}
     </svg>
-    <HelpButton label={m.rail_trace_help_label()} text={m.rail_trace_help_text()} />
+    <HelpButton topic="trace" label={m.rail_win_chance_label()} />
   </div>
 {/if}

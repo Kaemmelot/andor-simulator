@@ -23,6 +23,8 @@
   import RunRail from './ui/RunRail.svelte';
   import SelectorRow from './ui/SelectorRow.svelte';
   import SettingsPanel from './ui/SettingsPanel.svelte';
+  import UpdateLamp from './ui/UpdateLamp.svelte';
+  import { applyUpdate } from './ui/update.svelte';
 
   // The render harness's URL parameters (spec §13.9); all unset in the real app.
   const harness = readHarnessParams(window.location.search);
@@ -315,13 +317,14 @@
         </p>
       {/if}
 
-      <button
-        type="button"
-        class="selector-tab self-start lg:hidden"
-        onclick={() => (historyOpen = true)}
-      >
-        {m.history_open()}
-      </button>
+      <div class="flex items-center gap-2 self-start">
+        <button type="button" class="selector-tab lg:hidden" onclick={() => (historyOpen = true)}>
+          {m.history_open()}
+        </button>
+        <!-- Spec §15.3. The reload is the user's gesture, and the live state is flushed first
+             (§14.8) — an unapplied round sheet is the one thing a bare reload would lose. -->
+        <UpdateLamp onApply={() => applyUpdate(() => state.flushForReload())} />
+      </div>
 
       <HistoryNotices
         viewingName={state.viewingEntry === null

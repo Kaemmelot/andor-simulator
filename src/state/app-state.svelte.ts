@@ -922,6 +922,14 @@ class AppStateImpl {
     }
   }
 
+  /**
+   * Flushes the pending live write and closes the database — what an app update must do before
+   * the page reloads (spec §15.3, §14.8). Nothing may be written through this state afterwards.
+   */
+  flushForReload(): Promise<void> {
+    return this.#storage.close();
+  }
+
   /** Unsubscribes from the worker and clears pending timers. */
   destroy(): void {
     this.#unsubscribeWorker();

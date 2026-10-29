@@ -1,4 +1,6 @@
 <script lang="ts">
+  import HelpButton from './HelpButton.svelte';
+  import HelpLabel from './HelpLabel.svelte';
   import type { HeroState, Issue, SetupInputs } from '../engine';
   import { m } from '../i18n';
   import { effectivePlayerCount } from './creature-presets';
@@ -43,7 +45,10 @@
   {/if}
 
   <div class="flex flex-col gap-2">
-    <h3 class="text-sm text-(--color-ink-soft)">{m.group_panel_allies_heading()}</h3>
+    <div class="flex items-center gap-2">
+      <h3 class="text-sm text-(--color-ink-soft)">{m.group_panel_allies_heading()}</h3>
+      <HelpButton topic="allies" label={m.group_panel_allies_heading()} />
+    </div>
     <label class="flex items-center gap-2">
       <input
         type="checkbox"
@@ -69,9 +74,11 @@
   </div>
 
   <div class="flex flex-col gap-1">
-    <label for="group-player-count" class="text-sm text-(--color-ink-soft)"
-      >{m.group_panel_player_count_label()}</label
-    >
+    <HelpLabel
+      for="group-player-count"
+      label={m.group_panel_player_count_label()}
+      topic="players"
+    />
     <select
       id="group-player-count"
       class="native-select"

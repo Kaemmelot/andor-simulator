@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { m } from '../i18n';
+  import { type HelpTopic, m } from '../i18n';
+  import HelpButton from './HelpButton.svelte';
   import { clampToField, parseFieldText, stepField } from './number-field';
 
   /**
@@ -20,6 +21,7 @@
     max,
     step = 1,
     label,
+    help,
     invalid = false,
     disabled = false,
     describedBy,
@@ -30,6 +32,8 @@
     max: number;
     step?: number;
     label: string;
+    /** A `?` beside the label opening this help topic (spec §13.6). */
+    help?: HelpTopic;
     invalid?: boolean;
     /** Read-only rather than absent — a frozen round sheet (spec §10.5) still shows its round
      *  number, it just cannot be retyped. `aria-disabled` on the spinbutton, `disabled` on the
@@ -98,7 +102,10 @@
 </script>
 
 <div class="number-field">
-  <span id={labelId} class="number-field-label">{label}</span>
+  <div class="flex items-center gap-1">
+    <span id={labelId} class="number-field-label">{label}</span>
+    {#if help}<HelpButton topic={help} {label} />{/if}
+  </div>
   <div class="number-field-controls">
     <button
       type="button"

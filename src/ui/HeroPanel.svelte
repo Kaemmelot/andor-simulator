@@ -143,6 +143,7 @@
       max={7}
       label={m.numberfield_hours_label()}
       onchange={(v) => updateHero((h) => ({ ...h, hours: v }))}
+      help="hours"
     />
     <NumberField
       value={hero.overtime}
@@ -150,6 +151,7 @@
       max={3}
       label={m.hero_panel_overtime_label()}
       onchange={(v) => updateHero((h) => ({ ...h, overtime: v }))}
+      help="overtime"
     />
     <div class="flex flex-col gap-1">
       <NumberField
@@ -158,6 +160,7 @@
         max={20}
         label={m.hero_panel_retreat_label()}
         onchange={(v) => updateHero((h) => ({ ...h, retreatThreshold: v }))}
+        help="retreat"
       />
       <p class="text-xs text-(--color-ink-soft)">{m.hero_panel_retreat_zero()}</p>
     </div>
@@ -173,19 +176,14 @@
       describedBy={strengthIssue ? `${kind}-strength-issue` : undefined}
       onchange={(v) => updateHero((h) => ({ ...h, strength: v }))}
     />
-    <div class="flex items-end gap-2">
-      <NumberField
-        value={hero.strModifier}
-        min={-20}
-        max={20}
-        label={m.modifier_strength_label()}
-        onchange={(v) => updateHero((h) => ({ ...h, strModifier: v }))}
-      />
-      <HelpButton
-        label={m.modifier_help_label({ field: m.modifier_strength_label() })}
-        text={m.modifier_help_text()}
-      />
-    </div>
+    <NumberField
+      value={hero.strModifier}
+      min={-20}
+      max={20}
+      label={m.modifier_strength_label()}
+      onchange={(v) => updateHero((h) => ({ ...h, strModifier: v }))}
+      help="modifiers"
+    />
     {#if strengthIssue}
       <p id="{kind}-strength-issue" class="text-xs text-(--color-wax)">
         {issueText(strengthIssue)}
@@ -217,12 +215,10 @@
         min={-20}
         max={20}
         label={m.modifier_willpower_label()}
+        help="modifiers"
         onchange={(v) => updateHero((h) => ({ ...h, wpModifier: v }))}
       />
-      <HelpButton
-        label={m.modifier_help_label({ field: m.modifier_willpower_label() })}
-        text={m.modifier_help_text()}
-      />
+      <HelpButton topic="bands" label={m.track_willpower_label()} />
     </div>
     {#if willpowerIssue}
       <p id="{kind}-willpower-issue" class="text-xs text-(--color-wax)">
@@ -232,7 +228,14 @@
   </div>
 
   <div class="flex flex-col gap-2">
-    <h3 class="text-sm text-(--color-ink-soft)">{m.hero_panel_items_heading()}</h3>
+    <div class="flex items-center gap-2">
+      <h3 class="text-sm text-(--color-ink-soft)">{m.hero_panel_items_heading()}</h3>
+      <HelpButton topic="helm" label={m.item_helm()} />
+      <HelpButton topic="runestones" label={m.item_rune_stones()} />
+      <HelpButton topic="brew" label={m.item_brew()} />
+      <HelpButton topic="shield" label={m.item_shield()} />
+      <HelpButton topic="herb" label={m.item_herb()} />
+    </div>
     <!-- One bordered chip per item, dimmed when the hero is not carrying it (spec §13.4's legend
          line covers `●○`, the lock and the dimming). Pressing the chip changes what is *carried*;
          the lock is a separate button inside the chip and changes only the lock, so neither

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import HelpButton from './HelpButton.svelte';
   import type { BattleOutcome, HeroState } from '../engine';
   import { heroLabel, m, modeLabel, stopReasonLabel } from '../i18n';
   import type { BattleMode, RunRecord, RunStatus, StoredAggregate } from '../state';
@@ -153,6 +154,7 @@
       class="rounded border border-(--color-wax) bg-(--color-panel-2) p-2 text-sm text-(--color-wax)"
     >
       {m.rail_aborted_warning({ percent: formatPercent(abortedShare) })}
+      <HelpButton topic="aborted" label={m.rail_outcome_aborted()} />
     </p>
   {/if}
 
@@ -164,6 +166,8 @@
       <p class="text-(--color-ink-soft)">{m.rail_no_run_yet()}</p>
     {:else}
       {@const win = formatPercentEstimate(report.winChance)}
+      <!-- Only the figure dims while stale: the label's `?` opens a modal, and a modal drawn inside
+           an `opacity` ancestor would be see-through too. -->
       <div class:opacity-60={stale}>
         <!-- Tier 1 is "win chance alone, at display size" (spec §8.6): the display face, not the
              body face, and big enough that it is the first thing read across a table. -->
@@ -171,9 +175,12 @@
           {win.value}%
           <span class="win-ci">&plusmn; {win.halfWidth}</span>
         </p>
-        <p class="text-sm text-(--color-ink-soft)">{m.rail_win_chance_label()}</p>
-        {#if stale}<p class="text-xs text-(--color-ink-soft)">{m.rail_recomputing()}</p>{/if}
       </div>
+      <p class="flex items-center gap-2 text-sm text-(--color-ink-soft)">
+        {m.rail_win_chance_label()}
+        <HelpButton topic="confidence" label={m.rail_win_chance_label()} />
+      </p>
+      {#if stale}<p class="text-xs text-(--color-ink-soft)">{m.rail_recomputing()}</p>{/if}
       <WinTrace {trace} {precisionTarget} />
     {/if}
     <button
@@ -226,6 +233,7 @@
       <details bind:open={histogramOpen}>
         <summary class="cursor-pointer text-sm">{m.rail_histogram_toggle()}</summary>
         <div class="mt-2 flex flex-col gap-2">
+          <HelpButton topic="histogram" label={m.rail_histogram_toggle()} />
           <!-- The bars are direct children of this fixed-height row on purpose: a percentage
                `height` only resolves against an ancestor with a non-auto height, and an
                intermediate flex column here (auto height, sized by its own label/count content)
@@ -278,9 +286,18 @@
       <thead>
         <tr class="border-b border-(--color-rule) text-left">
           <th class="py-1 pr-2 font-normal">{m.rail_table_hero()}</th>
-          <th class="py-1 pr-2 font-normal">{m.rail_table_knockout()}</th>
-          <th class="py-1 pr-2 font-normal">{m.rail_table_willpower_left()}</th>
-          <th class="py-1 font-normal">{m.rail_table_strength_loss()}</th>
+          <th class="py-1 pr-2 font-normal">
+            {m.rail_table_knockout()}
+            <HelpButton topic="knockout" label={m.rail_table_knockout()} />
+          </th>
+          <th class="py-1 pr-2 font-normal">
+            {m.rail_table_willpower_left()}
+            <HelpButton topic="willpower-left" label={m.rail_table_willpower_left()} />
+          </th>
+          <th class="py-1 font-normal">
+            {m.rail_table_strength_loss()}
+            <HelpButton topic="knockout" label={m.rail_table_strength_loss()} />
+          </th>
         </tr>
       </thead>
       <tbody>

@@ -1,48 +1,54 @@
 <script lang="ts">
-  import { m } from '../i18n';
+  import { type HelpTopic, helpBlocks, m } from '../i18n';
+  import Modal from './Modal.svelte';
 
   /**
-   * A `?` button that opens a small explanation panel (spec §13.6) — a real, tappable control,
-   * never a hover tooltip ("tooltips do not exist and are used nowhere", spec §13.4). Ticket 14
-   * only owes back the handful of help icons its own acceptance list names (the per-round
-   * modifier, the two `play` advisories); the ~30-topic Markdown catalogue and its modal chrome
-   * are ticket 23's job. This component's contract — a labelled `?` button plus the text it
-   * explains — is what that later modal can drop in behind without touching any caller.
+   * A `?` button that opens a modal explanation (spec §13.6) — a real, tappable control, never a
+   * hover tooltip (spec §13.4). `topic` names the Markdown under `src/i18n/help/`; `label` is the
+   * thing being explained, for the accessible name.
    */
-  let { label, text }: { label: string; text: string } = $props();
+  let { topic, label }: { topic: HelpTopic; label: string } = $props();
 
   let open = $state(false);
-  const uid = $props.id();
-  const panelId = `${uid}-help-panel`;
+  const blocks = $derived(open ? helpBlocks(topic) : []);
+  const title = $derived(blocks[0]?.kind === 'heading' ? blocks[0].text : label);
 </script>
 
-<span class="help">
-  <button
-    type="button"
-    class="help-button"
-    aria-expanded={open}
-    aria-controls={panelId}
-    aria-label={label}
-    onclick={() => (open = !open)}
-  >
-    ?
-  </button>
-  {#if open}
-    <div id={panelId} class="help-panel">
-      <p>{text}</p>
-      <button type="button" class="selector-tab" onclick={() => (open = false)}>
-        {m.help_close()}
-      </button>
+<button
+  type="button"
+  class="help-button"
+  aria-haspopup="dialog"
+  aria-label={m.help_about({ topic: label })}
+  onclick={() => (open = true)}
+>
+  ?
+</button>
+{#if open}
+  <Modal label={title} onclose={() => (open = false)}>
+    <div class="help-copy">
+      {#each blocks as block, i (i)}
+        {#if block.kind === 'heading'}
+          {#if i === 0}<h2 class="text-lg">{block.text}</h2>{:else}<h3>{block.text}</h3>{/if}
+        {:else if block.kind === 'paragraph'}
+          <p>{@render runs(block.runs)}</p>
+        {:else}
+          <ul>
+            {#each block.items as item, j (j)}<li>{@render runs(item)}</li>{/each}
+          </ul>
+        {/if}
+      {/each}
     </div>
-  {/if}
-</span>
+    <button type="button" class="selector-tab self-start" onclick={() => (open = false)}>
+      {m.help_close()}
+    </button>
+  </Modal>
+{/if}
+
+{#snippet runs(items: { text: string; bold: boolean }[])}
+  {#each items as run, i (i)}{#if run.bold}<strong>{run.text}</strong>{:else}{run.text}{/if}{/each}
+{/snippet}
 
 <style>
-  .help {
-    position: relative;
-    display: inline-block;
-  }
-
   .help-button {
     display: inline-grid;
     place-items: center;
@@ -57,26 +63,20 @@
     cursor: pointer;
   }
 
-  .help-panel {
-    position: absolute;
-    z-index: 20;
-    top: calc(100% + 0.25rem);
-    left: 0;
+  .help-copy {
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
-    width: max-content;
-    max-width: 18rem;
-    padding: 0.75rem;
-    border: 1px solid var(--color-rule);
-    border-radius: var(--radius);
-    background: var(--color-parchment);
-    box-shadow: var(--shadow-panel);
+    gap: 0.6rem;
   }
 
-  .help-panel p {
+  .help-copy ul {
     margin: 0;
-    font-size: var(--text-sm);
-    color: var(--color-ink);
+    padding-left: 1.2rem;
+    list-style: disc;
+  }
+
+  .help-copy h3 {
+    margin-top: 0.4rem;
+    color: var(--color-ink-soft);
   }
 </style>

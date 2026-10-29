@@ -200,7 +200,10 @@
   {/if}
 
   <div class="flex flex-col gap-1">
-    <h3 class="text-sm text-(--color-ink-soft)">{m.creature_panel_dice_heading()}</h3>
+    <div class="flex items-center gap-2">
+      <h3 class="text-sm text-(--color-ink-soft)">{m.creature_panel_dice_heading()}</h3>
+      <HelpButton topic="dice" label={m.creature_panel_dice_heading()} />
+    </div>
     <table class="nums text-sm">
       <tbody>
         {#each diceRows as row, i (i)}
@@ -220,31 +223,21 @@
   </div>
 
   <div class="flex flex-wrap gap-4">
-    <div class="flex items-end gap-2">
-      <NumberField
-        value={creature.strModifier}
-        min={-99}
-        max={99}
-        label={m.modifier_strength_label()}
-        onchange={(v) => onUpdate((c) => ({ ...c, strModifier: v }))}
-      />
-      <HelpButton
-        label={m.modifier_help_label({ field: m.modifier_strength_label() })}
-        text={m.modifier_help_text()}
-      />
-    </div>
-    <div class="flex items-end gap-2">
-      <NumberField
-        value={creature.wpModifier}
-        min={-99}
-        max={99}
-        label={m.modifier_willpower_label()}
-        onchange={(v) => onUpdate((c) => ({ ...c, wpModifier: v }))}
-      />
-      <HelpButton
-        label={m.modifier_help_label({ field: m.modifier_willpower_label() })}
-        text={m.modifier_help_text()}
-      />
-    </div>
+    <NumberField
+      value={creature.strModifier}
+      min={-99}
+      max={99}
+      label={m.modifier_strength_label()}
+      onchange={(v) => onUpdate((c) => ({ ...c, strModifier: v }))}
+      help="modifiers"
+    />
+    <NumberField
+      value={creature.wpModifier}
+      min={-99}
+      max={99}
+      label={m.modifier_willpower_label()}
+      onchange={(v) => onUpdate((c) => ({ ...c, wpModifier: v }))}
+      help="modifiers"
+    />
   </div>
 </div>

@@ -1,0 +1,12 @@
+<!-- Placeholder mark (spec §15.4): a Cinzel "A" on parchment. The glyph is Cinzel 600's outline
+     converted to a path, so rendering needs no font installed. The mark sits inside the central
+     60 % so the same file serves as the maskable icon. Replacing the mark is a file swap, then
+     `pnpm icons`. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#f3e7cf" />
+  <path
+    fill="#241a11"
+    transform="translate(256 256) scale(0.368 -0.368) translate(-358 -359)"
+    d="M356 718 672 6H524L309 558ZM141 73Q133 53 138.0 39.0Q143 25 155.0 17.5Q167 10 179 10H188V0H-22V10Q-22 10 -17.5 10.0Q-13 10 -13 10Q10 10 34.5 24.5Q59 39 75 73ZM356 718 361 613 112 3H44L302 596Q304 600 310.5 615.5Q317 631 325.5 651.0Q334 671 340.0 689.5Q346 708 347 718ZM473 250V212H172V250ZM498 73H642Q658 39 682.5 24.5Q707 10 730 10Q730 10 734.0 10.0Q738 10 738 10V0H451V10H460Q479 10 494.0 26.5Q509 43 498 73Z"
+  />
+</svg>

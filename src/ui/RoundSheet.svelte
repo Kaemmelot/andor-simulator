@@ -1,4 +1,5 @@
 <script lang="ts">
+  import HelpButton from './HelpButton.svelte';
   import { tick, untrack } from 'svelte';
   import {
     effectiveWillpower,
@@ -555,14 +556,17 @@
       </button>
       {#if headOpen}
         <div class="mt-2 flex flex-col gap-2 border-t border-(--color-rule) pt-2 text-sm">
-          <NumberField
-            value={roundNumber}
-            min={1}
-            max={999}
-            disabled={inert}
-            label={m.round_sheet_round_label()}
-            onchange={(value) => onEditBattleState((s) => ({ ...s, round: value - 1 }))}
-          />
+          <div class="flex items-end gap-2">
+            <NumberField
+              value={roundNumber}
+              min={1}
+              max={999}
+              disabled={inert}
+              label={m.round_sheet_round_label()}
+              onchange={(value) => onEditBattleState((s) => ({ ...s, round: value - 1 }))}
+            />
+            <HelpButton topic="round-setter" label={m.round_sheet_round_label()} />
+          </div>
           <label class="flex items-center gap-2">
             <input
               type="checkbox"
@@ -585,7 +589,10 @@
               overtime: memory.overtimePaid.size,
             })}
           </p>
-          <p class="text-(--color-ink-soft)">{m.round_sheet_participating_heading()}</p>
+          <p class="flex items-center gap-2 text-(--color-ink-soft)">
+            {m.round_sheet_participating_heading()}
+            <HelpButton topic="next-hero" label={m.round_sheet_participating_heading()} />
+          </p>
           <!-- One grid across every hero row (each row is `contents`, so its three cells join the
              parent's columns): the name, what the round charged him, and his two actions each line
              up down the head instead of drifting with the width of the name above. Narrow, that

@@ -16,7 +16,8 @@
     "format": "prettier --write .",
     "fixtures:record": "tsx scripts/record-fixtures.ts",
     "odds:run": "tsx scripts/run-odds.ts",
-    "render": "bash scripts/render.sh"
+    "render": "bash scripts/render.sh",
+    "icons": "bash scripts/icons.sh"
   },
   "dependencies": {
     "svelte-dnd-action": "0.9.79"
@@ -43,6 +44,8 @@
     "typescript": "6.0.3",
     "typescript-eslint": "8.68.0",
     "vite": "8.2.2",
-    "vitest": "4.1.11"
+    "vite-plugin-pwa": "2.0.0",
+    "vitest": "4.1.11",
+    "workbox-window": "7.4.1"
   }
 }

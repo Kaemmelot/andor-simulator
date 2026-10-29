@@ -1261,3 +1261,12 @@ describe('history list and actions (ticket 22)', () => {
     expect(appState.historyEntries).toHaveLength(2);
   });
 });
+
+describe('flushForReload (spec §15.3)', () => {
+  it('closes storage, whose close flushes the live write queue first', async () => {
+    const { appState, storage } = await setup();
+    const close = vi.spyOn(storage, 'close');
+    await appState.flushForReload();
+    expect(close).toHaveBeenCalledOnce();
+  });
+});

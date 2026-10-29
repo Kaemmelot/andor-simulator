@@ -26,6 +26,9 @@ export const STORAGE_WARN_FRACTION = 0.8;
 export const STORAGE_OPEN_TIMEOUT_MS = 3_000;
 /** How long the "updated in another tab" note stays up (spec §14.8's "brief"). */
 export const UPDATED_ELSEWHERE_NOTE_MS = 4_000;
+/** At most one service-worker update check per this long (spec §15.3): startup and returning to
+ *  the foreground only, never a timer. */
+export const UPDATE_CHECK_INTERVAL_MS = 15 * 60_000;
 
 // Worker protocol
 export const STREAM_INTERVAL_MS = 100;

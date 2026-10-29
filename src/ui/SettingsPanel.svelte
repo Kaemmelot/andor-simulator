@@ -5,10 +5,16 @@
     TARGET_PRECISION_LADDER,
     TEXT_SIZE_LADDER,
   } from '../config';
-  import type { Difficulty, PolicySettings } from '../engine';
-  import { m } from '../i18n';
+  import {
+    POLICY_ASSUMPTIONS,
+    type Difficulty,
+    type PolicyAssumption,
+    type PolicySettings,
+  } from '../engine';
+  import { type HelpTopic, m } from '../i18n';
   import type { BattleMode, Settings } from '../state';
   import HelpButton from './HelpButton.svelte';
+  import HelpLabel from './HelpLabel.svelte';
   import NumberField from './NumberField.svelte';
 
   /**
@@ -55,15 +61,29 @@
     onSetSeed(Math.floor(Math.random() * 0x1_0000_0000) >>> 0);
   }
 
+  // Exhaustive over `PolicyAssumption`: a new assumption does not compile until it has a label,
+  // and `assume-${…}` must name a help topic — the same for its explanation (spec §13.6).
+  const ASSUMPTION_LABELS: Record<PolicyAssumption, () => string> = {
+    'archer-optimal-stopping-table': m.assumption_archer_stopping,
+    'archer-does-not-know-about-the-wizard': m.assumption_archer_ignores_wizard,
+    'wizard-flip-threshold-spans-the-round': m.assumption_wizard_flip,
+    'runestone-always-the-black-die': m.assumption_runestone,
+    'herb-smallest-sufficient-token': m.assumption_herb,
+    'greedy-allocation-in-hero-order': m.assumption_greedy,
+    'overtime-always-taken-when-legal': m.assumption_overtime,
+    'card-gains-go-to-the-lowest-willpower-non-wizard': m.assumption_card_gains,
+    'card-exchange-always-declined': m.assumption_card_exchange,
+    'card-item-branch-prefers-strength': m.assumption_card_item,
+    'hero-order-tie-breaks-throughout': m.assumption_ties,
+  };
+  const assumptionTopic = (a: PolicyAssumption): HelpTopic => `assume-${a}`;
   const delayIsOff = $derived(settings.autoRunDelayMs === null);
   const delayValue = $derived(settings.autoRunDelayMs ?? 0);
 </script>
 
 <div class="flex flex-col gap-4">
   <div class="flex flex-col gap-1">
-    <label for="settings-difficulty" class="text-sm text-(--color-ink-soft)"
-      >{m.settings_difficulty_label()}</label
-    >
+    <HelpLabel for="settings-difficulty" label={m.settings_difficulty_label()} topic="difficulty" />
     <select
       id="settings-difficulty"
       class="native-select"
@@ -101,9 +121,7 @@
   </div>
 
   <div class="flex flex-col gap-1">
-    <label for="settings-precision" class="text-sm text-(--color-ink-soft)"
-      >{m.settings_precision_label()}</label
-    >
+    <HelpLabel for="settings-precision" label={m.settings_precision_label()} topic="precision" />
     <select
       id="settings-precision"
       class="native-select"
@@ -162,9 +180,7 @@
   />
 
   <div class="flex flex-col gap-1">
-    <label for="settings-seed" class="text-sm text-(--color-ink-soft)"
-      >{m.settings_seed_label()}</label
-    >
+    <HelpLabel for="settings-seed" label={m.settings_seed_label()} topic="seed" />
     <div class="flex flex-wrap items-center gap-2">
       <input
         id="settings-seed"
@@ -184,9 +200,11 @@
     <div class="flex flex-col gap-2">
       <h3 class="text-sm text-(--color-ink-soft)">{m.settings_policy_heading()}</h3>
       <div class="flex flex-col gap-1">
-        <label for="settings-items-policy" class="text-sm text-(--color-ink-soft)"
-          >{m.settings_items_policy_label()}</label
-        >
+        <HelpLabel
+          for="settings-items-policy"
+          label={m.settings_items_policy_label()}
+          topic="items-policy"
+        />
         <select
           id="settings-items-policy"
           class="native-select"
@@ -208,6 +226,7 @@
         max={20}
         label={m.settings_shield_threshold_label()}
         onchange={(v) => onUpdatePolicy((p) => ({ ...p, shieldThreshold: v }))}
+        help="threshold-shield"
       />
       <NumberField
         value={policy.brewThreshold}
@@ -215,6 +234,7 @@
         max={20}
         label={m.settings_brew_threshold_label()}
         onchange={(v) => onUpdatePolicy((p) => ({ ...p, brewThreshold: v }))}
+        help="threshold-brew"
       />
       <NumberField
         value={policy.strengthThreshold}
@@ -222,7 +242,23 @@
         max={20}
         label={m.settings_strength_threshold_label()}
         onchange={(v) => onUpdatePolicy((p) => ({ ...p, strengthThreshold: v }))}
+        help="threshold-strength"
       />
+    </div>
+    <div class="flex flex-col gap-1">
+      <h3 class="text-sm text-(--color-ink-soft)">{m.settings_assumptions_heading()}</h3>
+      <p class="text-xs text-(--color-ink-soft)">{m.settings_assumptions_note()}</p>
+      <ul class="flex flex-col gap-1">
+        {#each POLICY_ASSUMPTIONS as assumption (assumption)}
+          <li class="flex items-center gap-2 text-sm">
+            <span class="grow">{ASSUMPTION_LABELS[assumption]()}</span>
+            <HelpButton
+              topic={assumptionTopic(assumption)}
+              label={ASSUMPTION_LABELS[assumption]()}
+            />
+          </li>
+        {/each}
+      </ul>
     </div>
   {/if}
 
@@ -237,10 +273,7 @@
         />
         {m.settings_advisory_wizard_flip_label()}
       </label>
-      <HelpButton
-        label={m.settings_advisory_wizard_flip_label()}
-        text={m.settings_advisory_wizard_flip_help()}
-      />
+      <HelpButton topic="advisory-flip" label={m.settings_advisory_wizard_flip_label()} />
     </div>
     <div class="flex items-center gap-2">
       <label class="flex items-center gap-2">
@@ -251,10 +284,7 @@
         />
         {m.settings_advisory_projected_value_label()}
       </label>
-      <HelpButton
-        label={m.settings_advisory_projected_value_label()}
-        text={m.settings_advisory_projected_value_help()}
-      />
+      <HelpButton topic="advisory-projected" label={m.settings_advisory_projected_value_label()} />
     </div>
   </div>
 
