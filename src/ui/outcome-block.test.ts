@@ -46,6 +46,14 @@ describe('summarizeOutcome (spec §10.13, ticket 17)', () => {
     ]);
   });
 
+  it('never shows a benched hero as knocked out, whatever his willpower', () => {
+    const benched = makeHero({ kind: 'wizard', participating: false, currentWillpower: 3 });
+    const start = makeState({ heroes: [benched] });
+    const final = makeState({ outcome: 'creature-defeated', heroes: [benched] });
+
+    expect(summarizeOutcome(final, start).heroes[0]?.knockedOut).toBe(false);
+  });
+
   it('shows a knocked-out hero as one — restored to 3 willpower, down a strength point', () => {
     const start = makeState({ heroes: [makeHero({ kind: 'dwarf', strength: 6, hours: 7 })] });
     const final = makeState({

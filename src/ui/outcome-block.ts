@@ -12,11 +12,12 @@ export interface HeroOutcomeRow {
   strength: number;
   /**
    * Read off the exact value `battle.ts`'s own knock-out step (`R7`) forces: `currentWillpower`
-   * restored to 3 on a hero who is no longer `participating`. A hero who instead left or
-   * withdrew is also non-participating, but keeps whatever willpower he actually had at the
-   * time — the engine carries no separate "why" flag, so this is the one place that
-   * distinguishes the two, and it can be fooled only by a hero who coincidentally left at
-   * exactly 3 willpower.
+   * restored to 3 on a hero who started the fight and is no longer `participating`. A hero who
+   * instead left or withdrew is also non-participating, but keeps whatever willpower he actually
+   * had at the time; a benched hero never started at all.
+   *
+   * shortcut: a hero who left at exactly 3 willpower reads as knocked out, because the engine
+   * records no "why" flag — have `battle.ts`'s `R7` record knock-outs if that ever matters.
    */
   knockedOut: boolean;
 }
@@ -59,7 +60,8 @@ export function summarizeOutcome(
       hero: hero.kind,
       willpower: hero.currentWillpower,
       strength: hero.strength,
-      knockedOut: !hero.participating && hero.currentWillpower === 3,
+      knockedOut:
+        start?.participating === true && !hero.participating && hero.currentWillpower === 3,
     };
   });
 
