@@ -45,12 +45,12 @@ entry.
 ## Scope
 
 Small: one field's population rule, one sparkline's visibility condition, and one line of help copy.
-**Nothing else in [`spec.md`](../spec.md) depends on the answer** — the field, the `TracePoint` shape
+**Nothing else in [`spec.md`](../../andor-simulator-build/spec.md) depends on the answer** — the field, the `TracePoint` shape
 and the per-point half-width are specified either way, and a build session can implement everything
 else first. This ticket is the last thing standing between the map and a spec with no design decisions
 left in it.
 
-Consult `grilling` and `domain-modeling`. Update [`spec.md`](../spec.md) §8.7, §14.4 and §18 with the
+Consult `grilling` and `domain-modeling`. Update [`spec.md`](../../andor-simulator-build/spec.md) §8.7, §14.4 and §18 with the
 ruling, and strike §18 once it is made.
 
 ## Answer
@@ -109,7 +109,7 @@ One rule covers both: **at most one point per round; a completed run at round `r
 replacing any existing one; stepping back to round `r` drops every point with `round > r`.** Stated as
 intent: *the trace is the win-chance reading for each round of the line of play currently on the sheet.*
 
-This deliberately diverges from [`spec.md`](../spec.md) §10.10, where a step-back makes the log
+This deliberately diverges from [`spec.md`](../../andor-simulator-build/spec.md) §10.10, where a step-back makes the log
 **record the rewind rather than erasing the round**. The two objects differ: the log is a time-ordered
 list in which a rewind is an event with a natural place, while the trace is a chart *against round
 number*, where an abandoned round has nowhere to live. The alternative — keeping ghost points and
@@ -141,7 +141,7 @@ point measures **the position, not the player**, and two points either side of a
 kind of measurement of the same battle. One live state, one battle, one trace.
 
 `TracePoint` therefore gains no `mode` field — and not merely because the ticket ruled the shape
-closed. Provenance is **already recorded**: [`spec.md`](../spec.md) §5.8's `LogEntry` carries
+closed. Provenance is **already recorded**: [`spec.md`](../../andor-simulator-build/spec.md) §5.8's `LogEntry` carries
 `answerer: 'auto' | 'human'` on every decision, so which mode fought round 3 is recoverable. A tag on
 the trace would be a second place to ask the same question — §17 ruling 7's exact argument for dropping
 the herb lock boolean. A handover marker derived from the log stays possible and is **not built**: ten
@@ -165,7 +165,7 @@ the dots are and why some are heavier than others.
 
 ## Consequences
 
-- [`spec.md`](../spec.md) §8.7 rewritten with all six rulings; §14.4's field comment becomes
+- [`spec.md`](../../andor-simulator-build/spec.md) §8.7 rewritten with all six rulings; §14.4's field comment becomes
   `// §8.7; empty for 'odds' only`.
 - **§18 struck**, and the old §19 *Suggested build order* renumbered to §18. The header's *"complete
   except for the one decision in §18"* becomes **complete**.

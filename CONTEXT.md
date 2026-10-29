@@ -23,12 +23,16 @@ What the heroes' **battle value** for the current round is expected to come to: 
 _Avoid_: Estimate, forecast, projected score
 
 **Battle state**:
-The full, serialisable snapshot of a battle in progress: each hero's current willpower, strength, remaining item uses, hours and overtime, who is still participating, the creature's current willpower or lives, the round number, and the PRNG state. Configuration *is* a battle state — a fresh fight is simply the state where nothing has happened yet.
+The full snapshot of a battle in progress: each hero's current willpower, strength, remaining item uses, hours and overtime, who is still participating, the creature's current willpower or lives, the round number, and the position of the random sequence. Configuration *is* a battle state — a fresh fight is simply the state where nothing has happened yet.
 _Avoid_: Session, context, game state
 
 **Participating hero**:
 A hero currently in the battle. A hero who leaves — knocked out, out of hours, or by choice — stops participating and **cannot rejoin**; subsequent rounds are simply fought with one hero fewer.
 _Avoid_: Active hero, player
+
+**Benched hero**:
+A configured hero who does not take part from the start of the battle. Distinct from a hero who *left*: a benched hero never fought, so no outcome or statistic counts him.
+_Avoid_: Inactive hero, non-participating hero
 
 **Knock-out**:
 A hero reduced to 0 willpower. He leaves the battle, loses 1 strength point (floored at 1), and is restored to 3 willpower afterwards. Heroes cannot die.
@@ -41,6 +45,10 @@ _Avoid_: Loss, wipe
 **Withdrawal**:
 The battle outcome in which heroes leave without the creature being defeated and without all of them being knocked out — out of hours, by their own retreat choice, or by starting a round at 0 or less **effective willpower**. That last case is a *leave*, not a knock-out: no hour is paid, no strength point is lost, and the hero is not restored to 3.
 _Avoid_: Retreat (that names the *threshold setting*, not the outcome), flee
+
+**Overtime hour**:
+One of up to three hours a hero may fight past the seven hours of a day, each costing 2 willpower at the start of the round. It may never take a hero to 0 or below; a hero it would do that to withdraws instead.
+_Avoid_: Extra hour, overtime alone, when the hour rather than the rule is meant
 
 **Aborted battle**:
 The battle outcome in which the round limit is reached without any of the other three endings — a configuration in which the fight genuinely never resolves. Reported as its own outcome rather than hidden, so an **odds** run can say what share of its fights failed to terminate.
@@ -57,8 +65,16 @@ Whatever answers a decision point. The **auto-policy** answers them from expecte
 _Avoid_: Strategy, AI, policy engine
 
 **Auto-policy**:
-The set of default answers to decision points used when no human is deciding. It is a choice of this application, never a rule of the game, and every one of its rules is stated explicitly.
+The set of default answers to decision points used when no human is deciding. It is a choice of this application, never a rule of the game, and every one of its rules is stated explicitly. How freely it spends **depletable item**s is set by the **items policy** — *auto* (spend where the expected gain clears a threshold), *always* (spend wherever it gains anything), or *never*.
 _Avoid_: Heuristic, AI, default strategy
+
+**Policy assumption**:
+A fixed, untunable rule of the **auto-policy** that the application names out loud so the user knows what the numbers rest on — the archer's stopping table, the greedy allocation in hero order. Contrasted with the policy's settings, which the user can change.
+_Avoid_: Hidden heuristic, hard-coded default
+
+**Retreat threshold**:
+The per-hero setting at which the **auto-policy** has a hero leave: before any round he would start at or below that willpower, counting the **overtime hour** the round is about to charge. 0 means he fights on until knocked out.
+_Avoid_: Retreat (as the outcome, that is **withdrawal**), flee point
 
 **Override**:
 A value the user puts in place of one the application drew at random, so a real table can drive the battle. Exactly two things are ever drawn and therefore overridable: **every individual die** of both sides, and **every card draw**. The application draws regardless and the drawn value is pre-filled as the default, so the **seed** still describes the battle whether or not anything was overridden. Available in **play** only. Anything else the table wants to change is not an override but a **config event**.
@@ -92,6 +108,10 @@ _Avoid_: Prompt, pause, stop; calling every **decision point** a blocking moment
 How a **round sheet** stays consistent under editing: the round is recomputed from the round-start snapshot plus its ordered answers every time one of them changes, never mutated in place. It is what lets a hero's rune-stone choice be made *after* his dice have landed — his row is simply recomputed with one large black die. A **config event** made mid-round is replayed **in position**, so it never reaches back to dice already rolled; correcting a value that *was* wrong all along is done by stepping back a round instead.
 _Avoid_: Undo, recalculation, rewind (that names stepping back a round)
 
+**Step back**:
+Returning a battle to the start of the previous **battle round** and reopening its **round sheet**, in **play** and **autopilot**, as many rounds as the user likes. The **decision log** records the step back rather than erasing the round.
+_Avoid_: Undo (that names editing within a round), rewind
+
 **Decision log**:
 The ordered record of every decision point in a battle and the answer given, with its rationale. Recorded whether a human or the auto-policy answered, so any battle can be replayed and reviewed.
 _Avoid_: Battle log (that is the narrative of rounds), history
@@ -111,7 +131,7 @@ The same live battle, but the human answers every decision point. Used to execut
 _Avoid_: Mode C, manual mode, interactive mode
 
 **Live state**:
-The single battle currently in progress, auto-persisted after every step so a reload loses nothing. Shared by all three modes: **autopilot** and **play** differ only in the decision provider, and **odds** simulates from its round-0 snapshot. There is only ever one configured battle, which is why switching modes cannot lose what you configured.
+The single battle currently in progress, kept after every step so a reload loses nothing. Shared by all three modes: **autopilot** and **play** differ only in the decision provider, and **odds** simulates from its round-0 snapshot. There is only ever one configured battle, which is why switching modes cannot lose what you configured.
 _Avoid_: Current game, draft, session
 
 **History entry**:
@@ -131,7 +151,7 @@ To make a **history entry** being viewed the new **live state**. It happens on t
 _Avoid_: Load, restore, open (those are viewing, which changes nothing)
 
 **Seed**:
-The human-facing handle identifying the start of a battle, drawn when the battle is configured and displayed. Distinct from the **PRNG state**, the machine's resume point persisted alongside it.
+The human-facing handle identifying the start of a battle, drawn when the battle is configured and displayed. Distinct from the position of the random sequence, which is where a battle resumes and is kept alongside it.
 _Avoid_: Random seed vs. state used interchangeably
 
 **Run**:
@@ -196,15 +216,23 @@ _Avoid_: Loss rate, failure rate
 A hero's expected willpower at the end of a fight, averaged **only over the fights in which he was not knocked out** — because the 3 willpower a knocked-out hero is restored to says nothing about how the fight went. The condition is part of the number and is always stated where it is shown.
 _Avoid_: Willpower left, unqualified; expected willpower *loss* (undefined across a knock-out)
 
+**Expected strength loss**:
+The strength points a hero is expected to lose permanently in a fight — the **knock-out chance**, or nothing for a hero already at 1 strength. The cost of a fight that outlasts it.
+_Avoid_: Strength left; folding it into willpower
+
 **App version**:
-The version of the application that computed a stored set of **estimates**, kept on every **history entry**. Deliberately independent of the state's schema version, which versions the *shape* of a battle state and would not change when a rules fix moves the numbers.
-_Avoid_: Build hash; reusing the schema version for this
+The version of the application that computed a stored set of **estimates**, kept on every **history entry**. Deliberately independent of any versioning of the *shape* of a battle state, which would not change when a rules fix moves the numbers.
+_Avoid_: Build hash
 
 ### Setup
 
 **Hero**:
 One of the four base heroes — warrior, archer, dwarf, wizard — each usable at most once per group, in a user-defined **hero order** that determines rolling order (which matters to the wizard). Because each appears at most once, **which hero he is** identifies him within a battle; his position in the order does not.
 _Avoid_: Character, player, class
+
+**Willpower band**:
+One of the three willpower ranges — 1–6, 7–13 and 14–20 — that select how many dice a hero rolls from his **hero board** and which dice a creature rolls from its **dice table**.
+_Avoid_: Tier, breakpoint
 
 **Hero board**:
 The fixed printed facts of one hero: his die-count row per willpower band (2/3/4 for the warrior, 3/4/5 for the archer, 1/2/3 for the dwarf, a constant 1 for the wizard) and his ability. Not configurable — a hero's dice change only by moving him between willpower bands.
@@ -266,7 +294,7 @@ _Avoid_: Validation error for both strengths, refusing a configuration
 Something **play** says about an *action* the table has just taken, where the rules would have required it
 earlier — "by the rules the brew is drunk before the dice". A third category beside a **validation
 issue**'s error and warning, and the only one produced by the play surface rather than by validation: it
-is about an act, not a state, so it never appears in `validate()`. It blocks nothing, needs no dismissal,
+is about an act, not a state, so it is never a **validation issue**. It blocks nothing, needs no dismissal,
 and assists rather than enforces — the app remarks, and does not stop a table from playing the way it
 played.
 _Avoid_: Warning (that is validation's), rules violation, cheat detection
@@ -298,5 +326,5 @@ A hero's willpower as a persistent resource — what a knock-out reduces to 0 an
 _Avoid_: Willpower alone, when the modifier could be non-zero
 
 **Effective willpower**:
-Current willpower plus the remaining willpower **temporary modifier**. This is the value the battle round reads for *everything*: which die-count row the hero rolls, the loss he absorbs, and whether he is knocked out. It is constant across a round's rolls, because the buffer is only spent at the loss step, after every die has landed.
+Current willpower plus the remaining willpower **temporary modifier**. This is the value the battle round reads for *everything*: which **willpower band** the hero rolls from, the loss he absorbs, and whether he is knocked out. It is constant across a round's rolls, because the buffer is only spent at the loss step, after every die has landed.
 _Avoid_: Modified willpower, total willpower

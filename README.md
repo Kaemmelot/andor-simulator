@@ -15,10 +15,17 @@ this codebase works with and how they relate. It's built and kept sharp using th
 skill from [`Matt Pocock`](https://github.com/mattpocock/skills), and is deliberately free of
 implementation detail — no architecture, no code, just the vocabulary.
 
+## Decisions
+
+[`docs/adr/`](docs/adr/) records the architectural decisions: what was decided, why, and what was
+rejected. Each one links to the planning ticket it came from.
+
 ## Planning
 
 [`.scratch/andor-simulator/`](.scratch/andor-simulator/README.md) holds the planning work for this
 project: a wayfinder map and its tickets. See the README there for what each file and folder is.
+[`.scratch/andor-simulator-build/`](.scratch/andor-simulator-build/spec.md) holds the implementation
+spec and its build tickets.
 
 ## Development
 

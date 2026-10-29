@@ -9,7 +9,7 @@ Blocked by: 02, 04, 05, 06, 08, 10, 11, 12, 13, 17, 18
 
 Nothing to decide — this is the destination itself.
 
-Assemble `.scratch/andor-simulator/spec.md` from every resolved ticket: architecture, engine contract, auto-policy, worker protocol, statistics, domain model and configuration schema, persistence schema, toolchain and repo structure, UI layout, mode C's flow, and the dragon. It has to be executable by build sessions with no design decisions left in it.
+Assemble `.scratch/andor-simulator-build/spec.md` from every resolved ticket: architecture, engine contract, auto-policy, worker protocol, statistics, domain model and configuration schema, persistence schema, toolchain and repo structure, UI layout, mode C's flow, and the dragon. It has to be executable by build sessions with no design decisions left in it.
 
 While assembling, check for contradictions between decisions made in different sessions — that is the real value of doing this as one pass rather than stitching as we go. Anything that contradicts goes back as a new ticket rather than being quietly reconciled.
 
@@ -17,7 +17,7 @@ Confirm `CONTEXT.md` is current, and that `GAME_RULES.md` and the spec agree.
 
 ## Answer
 
-[`spec.md`](../spec.md) exists: 19 sections, assembled from all seventeen resolved tickets plus
+[`spec.md`](../../andor-simulator-build/spec.md) exists: 19 sections, assembled from all seventeen resolved tickets plus
 `CONTEXT.md`, `GAME_RULES.md` and [`research/decision-points.md`](../research/decision-points.md)'s
 round ordering. It is executable as it stands **except for one decision**, §18.
 

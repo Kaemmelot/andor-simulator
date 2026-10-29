@@ -12,12 +12,11 @@ and its tickets are files here rather than issues on a hosted tracker.
 - **`issues/`** — the map's **tickets**: each file is a decision or investigation the map needed to
   resolve (research, prototype, grilling, or task) in order to reach its destination. These are
   the *design* tickets.
-- **`spec.md`** — the destination the map was chartered to reach: a complete implementation spec
-  assembled from the resolved tickets in `issues/`.
-- **`build/`** — implementation tickets broken out of `spec.md`, one tracer-bullet vertical slice
-  per file, meant to be picked up and implemented one at a time. These are the *build* tickets, as
-  distinct from the design tickets in `issues/`.
 - **`research/`** — findings files produced by research tickets, linked from the corresponding
   ticket in `issues/`.
 - **`prototype/`** — throwaway prototypes produced by prototype tickets, linked from the
   corresponding ticket in `issues/`.
+
+The map's destination, the implementation spec, lives in its own feature directory,
+[`../andor-simulator-build/`](../andor-simulator-build/): `spec.md` plus `issues/`, the build
+tickets broken out of it, one tracer-bullet vertical slice per file.

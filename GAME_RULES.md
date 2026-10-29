@@ -38,7 +38,7 @@ Where a ruling below departs from the printed wording of the rules, it is marked
 
 A fight is fought in battle rounds.  In one round:
 
-1. Every participating hero rolls all the dice his **current** willpower row
+1. Every participating hero rolls all the dice his **current** willpower band
    grants him and takes his **highest single die**.
 2. The **collective battle value** is the sum of the strength points of all
    participating heroes plus the die value of every one of them.
@@ -205,7 +205,7 @@ loss, or a dragon card (§12).  Heroes cannot die: the strength track floors at 
 | Creature strength fields | 0, 2, 6, 10, 14, 20, 30, 40, 44, 58 |
 
 Heroes start the game with **1 strength point** and **7 willpower points**.  The
-willpower rows of the hero board and of the creature display are **1–6**, **7–13**
+willpower bands of the hero board and of the creature display are **1–6**, **7–13**
 and **14–20**.
 
 The **1–14 strength track caps a hero's permanent strength only** — what his
@@ -456,7 +456,7 @@ is ever lost, whatever the fight does.
 
 ## 9. Creatures
 
-A creature's dice depend on its current willpower row.  No creature with black
+A creature's dice depend on its current willpower band.  No creature with black
 dice ever reaches the top row, so that field does not exist on the display.
 
 | Die | 1–6 WP | 7–13 WP | 14–20 WP |
