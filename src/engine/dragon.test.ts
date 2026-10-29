@@ -453,6 +453,21 @@ describe('the stack on reseed (spec §9.8)', () => {
     const pinned = reseed(base, 7);
     expect(pinned.creature.dragonCards).toEqual(ALL_CARDS);
   });
+
+  it('deals a random N-of-5 for an unpinned stack of N, never repeating a card', () => {
+    const base = dragonState('win', ['card1', 'card2', 'card3']);
+    const seen = new Set<string>();
+    for (let seed = 1; seed <= 30; seed += 1) {
+      const cards = reseed(
+        { ...base, creature: { ...base.creature, dragonCardsPinned: false } },
+        seed,
+      ).creature.dragonCards;
+      expect(cards).toHaveLength(3);
+      expect(new Set(cards).size).toBe(3);
+      cards.forEach((card) => seen.add(card));
+    }
+    expect(seen.size).toBe(5);
+  });
 });
 
 describe('sectionOf', () => {
@@ -656,7 +671,9 @@ describe('policy: DP-CARD', () => {
 describe('the lenient reader and lives (spec §4.3)', () => {
   it('drops a stale `current` beside `lives` without a warning', async () => {
     const { loadBattleState } = await import('./battle');
-    const raw = JSON.parse(JSON.stringify(dragonState('win', ['card1']))) as Record<string, any>;
+    const raw = JSON.parse(JSON.stringify(dragonState('win', ['card1']))) as {
+      creature: { health: unknown };
+    };
     raw.creature.health = { unit: 'lives', current: 3 };
     const { state, warnings } = loadBattleState(raw);
     expect(state.creature.health).toEqual({ unit: 'lives' });

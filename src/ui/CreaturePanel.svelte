@@ -1,5 +1,7 @@
 <script lang="ts">
   import {
+    type CardId,
+    DRAGON_CARDS,
     type CreaturePreset,
     type CreatureState,
     type HeroState,
@@ -13,14 +15,16 @@
     effectivePlayerCount,
   } from './creature-presets';
   import { fieldIssue, issueText } from './issue-text';
+  import { resizeStack } from './dragon-card';
+  import DragonStackEditor from './DragonStackEditor.svelte';
   import HelpButton from './HelpButton.svelte';
   import NumberField from './NumberField.svelte';
 
   /**
    * The creature card (spec §13.5): presets, name, note, strength, health, the dice table and the
-   * temporary modifiers. The dragon stack editor is deferred to ticket 21 — a `'lives'` creature
-   * shows its remaining-lives count read-only, with the note that it is dealt fresh (spec §4.3,
-   * §13.5's "setting only lives remaining leaves it unpinned").
+   * temporary modifiers. A `'lives'` creature takes "lives remaining" (which leaves the stack
+   * unpinned, dealt as a random N-of-5 per fight) and, behind a collapsed disclosure, the dragon
+   * stack editor (spec §4.3, §9.8) — whose confirming pins it.
    */
   let {
     creature,
@@ -28,13 +32,18 @@
     heroes,
     issues,
     onUpdate,
+    onReshuffle,
   }: {
     creature: CreatureState;
     setup: SetupInputs;
     heroes: readonly HeroState[];
     issues: readonly Issue[];
     onUpdate: (updater: (creature: CreatureState) => CreatureState) => void;
+    /** Unpins the dragon stack and deals a fresh one (spec §9.8, §13.5). */
+    onReshuffle: () => void;
   } = $props();
+
+  const ALL_CARDS: CardId[] = DRAGON_CARDS.map((card) => card.id);
 
   const PRESETS: readonly CreaturePreset[] = [
     'gor',
@@ -145,10 +154,20 @@
           )}
       />
     {:else}
-      <p class="text-sm">
-        {m.creature_panel_lives_label()}: <strong>{creature.dragonCards.length}</strong>
-      </p>
+      <NumberField
+        value={creature.dragonCards.length}
+        min={1}
+        max={ALL_CARDS.length}
+        label={m.creature_panel_lives_label()}
+        onchange={(v) =>
+          onUpdate((c) => ({
+            ...c,
+            dragonCards: resizeStack(c.dragonCards, ALL_CARDS, v),
+            dragonCardsPinned: false,
+          }))}
+      />
       <p class="text-xs text-(--color-ink-soft)">{m.creature_panel_lives_note()}</p>
+      <p class="text-xs text-(--color-ink-soft)">{m.creature_panel_dragon_note()}</p>
     {/if}
     {#if healthIssue}
       <p id="creature-health-issue" class="text-xs text-(--color-wax)">
@@ -159,6 +178,22 @@
       <p class="text-xs text-(--color-wax)">{issueText(dragonCardsIssue)}</p>
     {/if}
   </div>
+
+  {#if creature.health.unit === 'lives'}
+    <details>
+      <summary class="cursor-pointer text-sm">{m.stack_editor_summary()}</summary>
+      <div class="mt-2">
+        <DragonStackEditor
+          stack={creature.dragonCards}
+          pinned={creature.dragonCardsPinned}
+          cardWillpowerGain={creature.cardWillpowerGain}
+          onConfirm={(cards) =>
+            onUpdate((c) => ({ ...c, dragonCards: cards, dragonCardsPinned: true }))}
+          {onReshuffle}
+        />
+      </div>
+    </details>
+  {/if}
 
   <div class="flex flex-col gap-1">
     <h3 class="text-sm text-(--color-ink-soft)">{m.creature_panel_dice_heading()}</h3>

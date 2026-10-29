@@ -168,6 +168,17 @@
     });
   }
 
+  /** Unpins the dragon stack and deals a fresh one: `reseed` re-deals an unpinned stack, and needs a
+   *  seed that differs from the last or the "new" stack would be the same one again. */
+  function reshuffleDragon(): void {
+    appState?.editBattleState((s) =>
+      reseed(
+        { ...s, creature: { ...s.creature, dragonCardsPinned: false } },
+        Math.floor(Math.random() * 2 ** 32),
+      ),
+    );
+  }
+
   /** Difficulty and player count both re-fill the creature's preset-derived fields (spec §13.5) —
    *  the same rule `CreaturePanel`'s own preset `<select>` applies, just triggered from elsewhere. */
   function updateSetup(patch: Partial<SetupInputs>): void {
@@ -375,6 +386,7 @@
               heroes={editable.heroes}
               issues={state.issues}
               onUpdate={updateCreature}
+              onReshuffle={reshuffleDragon}
             />
           {:else if openPanel === 'group'}
             <GroupPanel

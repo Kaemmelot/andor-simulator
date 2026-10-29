@@ -1185,7 +1185,11 @@ export function reseed(state: BattleState, seed: number): BattleState {
   clone.prngState = createPrngState(seed);
   if (clone.creature.health.unit === 'lives' && !clone.creature.dragonCardsPinned) {
     const [dragonCards, nextPrngState] = shuffleDragonCardIds(clone.prngState);
-    clone.creature.dragonCards = dragonCards;
+    // A stack of N cards deals a random N of the five: "two are gone and I don't remember which".
+    clone.creature.dragonCards = dragonCards.slice(
+      0,
+      clone.creature.dragonCards.length || undefined,
+    );
     clone.prngState = nextPrngState;
   }
   return clone;

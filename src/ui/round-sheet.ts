@@ -11,6 +11,8 @@
 import {
   type Answer,
   type BattleState,
+  type CardAnswer,
+  type CardId,
   type DecisionPoint,
   type Die,
   type DieOverride,
@@ -29,7 +31,8 @@ import { formatSigned } from './format';
  *  decision `play` ever pauses the sheet on. Every other id gets `defaultAnswerFor`'s default and
  *  is a row affordance the user may override later through its own control. */
 export function isBlocking(point: DecisionPoint): boolean {
-  return point.id === 'DP-ARCHER-STOP';
+  // The card is the explicit proceed step, even for a section with nothing to choose (spec §9.2).
+  return point.id === 'DP-ARCHER-STOP' || point.id === 'DP-CARD';
 }
 
 /** The default a `play` row auto-supplies for every non-blocking decision (spec §10.5): the
@@ -57,7 +60,8 @@ export function defaultAnswerFor(point: DecisionPoint): Answer {
     case 'DP-SHIELD':
       return { id: 'DP-SHIELD', value: 'no-shield', ...human };
     case 'DP-ARCHER-STOP':
-      throw new Error('round-sheet: DP-ARCHER-STOP always blocks and has no default');
+    case 'DP-CARD':
+      throw new Error(`round-sheet: ${point.id} always blocks and has no default`);
   }
 }
 
@@ -88,7 +92,8 @@ export interface RoundSheetHeroRow {
  *  answering — not the row whose dice are actually landing; every other variant's `hero` already
  *  is the row it belongs to. Without this, a flip offer mid-warrior's-roll would highlight the
  *  wizard's row instead of the warrior's (spec §10.5's "the live row carries `aria-current`"). */
-function rowHeroOf(point: DecisionPoint): HeroKind {
+function rowHeroOf(point: DecisionPoint): HeroKind | null {
+  if (point.id === 'DP-CARD') return null; // the card is the group's, not a hero row's
   return point.id === 'DP-WIZARD-FLIP' ? point.ownerHero : point.hero;
 }
 
@@ -442,6 +447,25 @@ export interface FrozenRound {
   heroes: HeroState[];
   /** The rows the auto-policy answered something for (spec §10.11). */
   policyHeroes: Set<HeroKind>;
+  /** The dragon card this round resolved, `null` for any other creature. */
+  card: CardResolution | null;
+}
+
+/** What a dragon round's card did, read back from the round's own point and answer. */
+export interface CardResolution {
+  point: Extract<DecisionPoint, { id: 'DP-CARD' }>;
+  answer: CardAnswer;
+}
+
+export function cardResolutionOf(
+  points: readonly DecisionPoint[],
+  answers: readonly Answer[],
+): CardResolution | null {
+  const index = points.findIndex((point) => point.id === 'DP-CARD');
+  const point = points[index];
+  const answer = answers[index];
+  if (point?.id !== 'DP-CARD' || answer?.id !== 'DP-CARD') return null;
+  return { point, answer: answer.value };
 }
 
 /** The rows whose answers this round came from the auto-policy rather than the operator — what
@@ -452,7 +476,8 @@ export function policyChosenHeroes(
 ): Set<HeroKind> {
   const heroes = new Set<HeroKind>();
   points.forEach((point, i) => {
-    if (state.roundAnswers[i]?.answerer === 'auto') heroes.add(rowHeroOf(point));
+    const hero = rowHeroOf(point);
+    if (hero !== null && state.roundAnswers[i]?.answerer === 'auto') heroes.add(hero);
   });
   return heroes;
 }
@@ -509,6 +534,7 @@ export function frozenRoundFrom(
     memory,
     heroes: startState.heroes,
     policyHeroes: policyChosenHeroes(replayed, points),
+    card: cardResolutionOf(points, answers),
   };
 }
 
@@ -527,4 +553,19 @@ export function completedRoundNumbers(battleState: BattleState, awaitingApply: b
   const rounds: number[] = [];
   for (let round = through; round >= 1; round -= 1) rounds.push(round);
   return rounds;
+}
+
+/**
+ * The stack after the table turns over a card other than the one the app dealt (spec §9.4: a card
+ * draw is an override on the same terms as a die). The drawn card and the app's guess trade
+ * places, so the stack keeps its cards and only the order the table contradicted changes.
+ */
+export function withDrawnCard(stack: readonly CardId[], drawn: CardId): CardId[] {
+  const at = stack.indexOf(drawn);
+  const next = [...stack];
+  const top = next[0];
+  if (at <= 0 || top === undefined) return next;
+  next[0] = drawn;
+  next[at] = top;
+  return next;
 }

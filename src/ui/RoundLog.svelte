@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { heroLabel, m } from '../i18n';
+  import DragonCardSummary from './DragonCardSummary.svelte';
   import { HERO_EMOJI, PANEL_EMOJI } from './emoji';
   import {
     committedHeroesValue,
@@ -20,7 +21,10 @@
   let {
     pastRounds,
     marginalLines,
+    cardWillpowerGain = 0,
   }: {
+    /** Card 1's gain, for printing a past round's card in the creature's own number. */
+    cardWillpowerGain?: number;
     /** Descending, so the most recently applied round sits closest to the current sheet. */
     pastRounds: FrozenRound[];
     /** The sheet's own marginal lines for a round (spec §10.12), so both render them alike. */
@@ -78,6 +82,9 @@
             </span>
           </div>
         </div>
+        {#if past.card}
+          <DragonCardSummary card={past.card} {cardWillpowerGain} />
+        {/if}
         {@render marginalLines(past.round)}
       </details>
     {/each}

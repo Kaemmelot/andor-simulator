@@ -6,6 +6,8 @@
     wizardFlipThreshold,
     type Answer,
     type BattleState,
+    type CardAnswer,
+    type CardId,
     type DecisionPoint,
     type HeroKind,
     type RoundProgress,
@@ -16,6 +18,8 @@
   import type { MarginalNote } from '../state';
   import { HERO_EMOJI, PANEL_EMOJI } from './emoji';
   import { formatNumber } from './format';
+  import DragonCardRow from './DragonCardRow.svelte';
+  import DragonCardSummary from './DragonCardSummary.svelte';
   import NumberField from './NumberField.svelte';
   import OutcomeBlock from './OutcomeBlock.svelte';
   import RoundLog from './RoundLog.svelte';
@@ -42,6 +46,7 @@
     type DieTrainDie,
     type FrozenRound,
     type RoundSheetHeroRow,
+    withDrawnCard,
   } from './round-sheet';
 
   /**
@@ -428,6 +433,21 @@
     return index === null ? null : answeredDecisions[index]!;
   }
 
+  /** The table turned over a card other than the one dealt: trade it into the top place (spec §9.4). */
+  function pickCard(card: CardId): void {
+    if (inert) return;
+    onEditBattleState((s) => ({
+      ...s,
+      creature: { ...s.creature, dragonCards: withDrawnCard(s.creature.dragonCards, card) },
+    }));
+  }
+
+  function resolveCard(value: CardAnswer): void {
+    if (inert) return;
+    submit({ id: 'DP-CARD', value, ...human });
+    void settle(null);
+  }
+
   function answerArcherStop(value: 'stop' | 'continue'): void {
     if (revealHero !== null) return;
     const hero = activeRowHero(rows);
@@ -442,7 +462,9 @@
    *  dice it lands on (`ownerHero`), not by the wizard answering it. */
   function rowDecision(id: Answer['id'], hero: HeroKind): (point: DecisionPoint) => boolean {
     return (p) =>
-      p.id === id && (p.id === 'DP-WIZARD-FLIP' ? p.ownerHero === hero : p.hero === hero);
+      p.id === id &&
+      p.id !== 'DP-CARD' &&
+      (p.id === 'DP-WIZARD-FLIP' ? p.ownerHero === hero : p.hero === hero);
   }
 
   /** A row affordance's answer — leave, withdraw, rune stone, brew, herb, shield or wizard flip. */
@@ -866,6 +888,23 @@
           {committedCreature === null ? m.round_sheet_not_started() : String(committedCreature)}
         </span>
       </div>
+      <!-- The dragon's card (spec §9.4): a row of its own, after the creature has rolled. -->
+      {#if !inert && currentDecision?.id === 'DP-CARD'}
+        {#key `${battleState.round}:${currentDecision.card}`}
+          <DragonCardRow
+            point={currentDecision}
+            stack={battleState.creature.dragonCards}
+            cardWillpowerGain={battleState.creature.cardWillpowerGain}
+            onPickCard={pickCard}
+            onResolve={resolveCard}
+          />
+        {/key}
+      {:else if frozen?.card}
+        <DragonCardSummary
+          card={frozen.card}
+          cardWillpowerGain={battleState.creature.cardWillpowerGain}
+        />
+      {/if}
     </div>
 
     <!-- The foot (spec §10.8): the committed line, counting only what has landed. The em dash is a
@@ -902,7 +941,12 @@
           {m.round_sheet_advance_to_end()}
         </button>
       {:else if currentDecision !== null}
-        <button type="button" class="selector-tab" disabled={revealHero !== null} onclick={next}>
+        <button
+          type="button"
+          class="selector-tab"
+          disabled={revealHero !== null || currentDecision.id === 'DP-CARD'}
+          onclick={next}
+        >
           {m.round_sheet_next()}
         </button>
       {/if}
@@ -920,7 +964,11 @@
     </div>
   {/if}
 
-  <RoundLog {pastRounds} {marginalLines} />
+  <RoundLog
+    {pastRounds}
+    {marginalLines}
+    cardWillpowerGain={battleState.creature.cardWillpowerGain}
+  />
 
   <!-- Focus contract (spec §10.5): every other change is announced politely and steals nothing. -->
   <p aria-live="polite" class="sr-only">{announcement}</p>

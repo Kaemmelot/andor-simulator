@@ -29,7 +29,6 @@ import {
   type HeldItem,
   WILLPOWER_CAP,
   applyCardAnswer,
-  branchAvailable,
   capacityOf,
   heldItems,
   isInertItem,
@@ -623,7 +622,6 @@ function shield(point: Point<'DP-SHIELD'>, state: BattleState): Answer {
 // ---------------------------------------------------------------------------
 
 type CardPoint = Point<'DP-CARD'>;
-type CardEffect = CardPoint['effects'][number];
 
 const ITEM_ORDER: Record<HeldItem['item'], number> = {
   herb: 0,
