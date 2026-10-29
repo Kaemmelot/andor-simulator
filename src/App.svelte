@@ -406,6 +406,20 @@
           {m.storage_unavailable()}
         </p>
       {/if}
+      {#if state.saveFailed}
+        <p
+          role="status"
+          class="rounded border border-(--color-wax) bg-(--color-panel-2) p-2 text-sm text-(--color-wax)"
+        >
+          {m.storage_save_failed()}
+        </p>
+      {/if}
+      <!-- Spec §14.8: another tab's write was re-read here; brief, and never focus-stealing. -->
+      {#if state.updatedInAnotherTab}
+        <p role="status" class="rounded bg-(--color-panel-2) p-2 text-sm">
+          {m.storage_updated_in_another_tab()}
+        </p>
+      {/if}
 
       {#if state.mode === 'play'}
         <!-- The two-way switch (spec §10.2's own ASCII, ticket 15): exclusive views, the pending

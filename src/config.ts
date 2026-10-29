@@ -24,6 +24,8 @@ export const STORAGE_WARN_FRACTION = 0.8;
  *  having the bound at all costs the whole app — a browser that never answers `indexedDB.open`
  *  (a private window, the headless render harness) otherwise hangs on the loading message. */
 export const STORAGE_OPEN_TIMEOUT_MS = 3_000;
+/** How long the "updated in another tab" note stays up (spec §14.8's "brief"). */
+export const UPDATED_ELSEWHERE_NOTE_MS = 4_000;
 
 // Worker protocol
 export const STREAM_INTERVAL_MS = 100;

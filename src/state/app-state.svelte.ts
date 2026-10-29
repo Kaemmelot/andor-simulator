@@ -4,7 +4,12 @@
 // spec §14.2), `afterMutation` (persist + invalidate, spec §11.8, §14.6) — so "one invalidation
 // rule, stated once" is a fact about the code, not just the spec prose.
 
-import { APP_VERSION, DEFAULT_DEBOUNCE_MS, STORAGE_OPEN_TIMEOUT_MS } from '../config';
+import {
+  APP_VERSION,
+  DEFAULT_DEBOUNCE_MS,
+  STORAGE_OPEN_TIMEOUT_MS,
+  UPDATED_ELSEWHERE_NOTE_MS,
+} from '../config';
 import {
   type Answer,
   type BattleState,
@@ -93,6 +98,12 @@ export interface AppState {
    *  trigger); `null` once anything else has mutated the session, or before any battle has ended.
    *  What `nameFinishedFight` promotes. */
   readonly finishedFightAutosaveId: number | null;
+  /** A save failed this session — the live document or a history entry (spec §14.7). Stays set:
+   *  a full disk rarely frees itself, and the user has to know recent changes may be gone. */
+  readonly saveFailed: boolean;
+  /** Another tab just wrote the live document and this tab re-read it (spec §14.8); true for
+   *  `UPDATED_ELSEWHERE_NOTE_MS`, long enough for a brief note. */
+  readonly updatedInAnotherTab: boolean;
 
   setMode(mode: BattleMode): void;
   /** Edits `configState` in place (spec §14.1's "editing in `odds` at round 0 edits the live state
@@ -226,6 +237,10 @@ class AppStateImpl implements AppState {
   #readOnly = $state(false);
   #storageAvailable = $state(true);
   #lastAutosaveId = $state.raw<number | null>(null);
+  #saveFailed = $state(false);
+  #updatedInAnotherTab = $state(false);
+  #updatedNoteHandle: ReturnType<typeof setTimeout> | null = null;
+  #unsubscribeStorage: () => void;
 
   #currentDecisionPoint: DecisionPoint | null = null;
   #outgoingLiveDraft: Omit<HistoryEntry, 'id'> | null = null;
@@ -258,6 +273,16 @@ class AppStateImpl implements AppState {
     this.#unsubscribeWorker = this.#workerClient.subscribe((message) => {
       this.#handleWorkerMessage(message);
     });
+    const unsubscribeRemote = this.#storage.live.onRemoteUpdate(() => {
+      void this.#reloadFromOtherTab();
+    });
+    const unsubscribeSaveFailed = this.#storage.live.onSaveFailed(() => {
+      this.#saveFailed = true;
+    });
+    this.#unsubscribeStorage = () => {
+      unsubscribeRemote();
+      unsubscribeSaveFailed();
+    };
   }
 
   get mode(): BattleMode {
@@ -321,6 +346,12 @@ class AppStateImpl implements AppState {
   get finishedFightAutosaveId(): number | null {
     return this.#lastAutosaveId;
   }
+  get saveFailed(): boolean {
+    return this.#saveFailed;
+  }
+  get updatedInAnotherTab(): boolean {
+    return this.#updatedInAnotherTab;
+  }
 
   #runSourceState(): BattleState {
     return this.#mode === 'odds' ? this.configState : this.#battleState;
@@ -370,7 +401,9 @@ class AppStateImpl implements AppState {
     this.#viewingEntryId = null;
     this.#viewingEntry = null;
     if (draft !== null) {
-      this.#storage.history.save(draft).catch(() => {});
+      this.#storage.history.save(draft).catch(() => {
+        this.#saveFailed = true;
+      });
     }
   }
 
@@ -405,12 +438,44 @@ class AppStateImpl implements AppState {
     this.#scheduleDebounce();
   }
 
+  /** Another tab wrote the live document (spec §14.8): re-read it rather than let this tab's next
+   *  write silently replace it. While a history entry is being previewed the preview stays on
+   *  screen and only the parked live draft is swapped, so "return to live" brings back the other
+   *  tab's fight rather than this tab's older copy. */
+  async #reloadFromOtherTab(): Promise<void> {
+    const loaded = await this.#storage.live.read();
+    if (loaded === undefined) return;
+    this.#readOnly = loaded.readOnly;
+    if (this.#viewingEntryId !== null) {
+      this.#outgoingLiveDraft = {
+        ...loaded.record,
+        savedAt: this.#now(),
+        name: null,
+        origin: 'auto',
+        run: this.#lastRun,
+      };
+    } else {
+      this.#loadRecord(loaded.record);
+      this.#supersedeCurrentRun();
+      this.#scheduleDebounce();
+    }
+
+    this.#updatedInAnotherTab = true;
+    if (this.#updatedNoteHandle !== null) clearTimeout(this.#updatedNoteHandle);
+    this.#updatedNoteHandle = setTimeout(() => {
+      this.#updatedNoteHandle = null;
+      this.#updatedInAnotherTab = false;
+    }, UPDATED_ELSEWHERE_NOTE_MS);
+  }
+
   // -------------------------------------------------------------------------
   // Persistence + invalidation (spec §11.8, §14.6) — the two choke points every mutation shares.
   // -------------------------------------------------------------------------
 
   #writeLiveDoc(): void {
-    if (this.#viewingEntryId !== null) return;
+    // A read-only record came from a newer build: writing it back would drop whatever this build
+    // cannot represent (spec §5.9).
+    if (this.#viewingEntryId !== null || this.#readOnly) return;
     this.#storage.live.write(this.#snapshotLiveRecord());
   }
 
@@ -646,7 +711,9 @@ class AppStateImpl implements AppState {
       .then((id) => {
         this.#lastAutosaveId = id;
       })
-      .catch(() => {});
+      .catch(() => {
+        this.#saveFailed = true;
+      });
   }
 
   /** Promotes the battle-end autosave to a named entry (spec §10.13) — a rename, exactly
@@ -792,7 +859,9 @@ class AppStateImpl implements AppState {
 
   destroy(): void {
     this.#unsubscribeWorker();
+    this.#unsubscribeStorage();
     this.#clearTimers();
+    if (this.#updatedNoteHandle !== null) clearTimeout(this.#updatedNoteHandle);
   }
 }
 
@@ -835,6 +904,9 @@ export interface AppStateOptions {
 async function openStorageOrMemory(): Promise<{ storage: AndorStorage; available: boolean }> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
+    // shortcut: no `onVersionChange`/`onBlocked` handlers yet — `DB_VERSION` has never been bumped,
+    // and a tab whose connection a newer build closes already surfaces every failed save through
+    // `saveFailed`. Wire spec §14.8's reload panel in the release that first bumps `DB_VERSION`.
     const opened = await Promise.race([
       openStorage(),
       new Promise<null>((resolve) => {

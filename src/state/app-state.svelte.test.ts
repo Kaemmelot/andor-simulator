@@ -3,7 +3,7 @@
 // is `state`'s own bookkeeping: invalidation, the held run seed, view/adopt, and persistence.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_DEBOUNCE_MS } from '../config';
+import { DEFAULT_DEBOUNCE_MS, UPDATED_ELSEWHERE_NOTE_MS } from '../config';
 import type { Answer, BattleState } from '../engine';
 import { policy } from '../engine/policy';
 import { createDefaultBattleState } from './bootstrap';
@@ -19,22 +19,35 @@ function makeFakeStorage() {
   const history: HistoryEntry[] = [];
   const settings = new Map<SettingKey, unknown>();
   let nextId = 1;
+  let liveReadOnly = false;
+  let failHistorySaves = false;
+  const remoteListeners = new Set<() => void>();
+  const saveFailedListeners = new Set<(warning: null) => void>();
 
   const storage: AndorStorage = {
     live: {
       async read() {
-        return live === undefined ? undefined : { record: live, warnings: [], readOnly: false };
+        return live === undefined
+          ? undefined
+          : { record: live, warnings: [], readOnly: liveReadOnly };
       },
       write(record) {
         live = record;
       },
       async flush() {},
-      onRemoteUpdate: () => () => {},
-      onSaveFailed: () => () => {},
+      onRemoteUpdate(listener) {
+        remoteListeners.add(listener);
+        return () => remoteListeners.delete(listener);
+      },
+      onSaveFailed(listener) {
+        saveFailedListeners.add(listener);
+        return () => saveFailedListeners.delete(listener);
+      },
       destroy() {},
     },
     history: {
       async save(entry) {
+        if (failHistorySaves) throw new Error('disk full');
         const id = nextId;
         nextId += 1;
         history.push({ ...entry, id });
@@ -81,6 +94,18 @@ function makeFakeStorage() {
     history,
     get liveRecord() {
       return live;
+    },
+    /** Another tab writes `record` and announces it. */
+    writeFromOtherTab(record: LiveRecord, readOnly = false) {
+      live = record;
+      liveReadOnly = readOnly;
+      for (const listener of remoteListeners) listener();
+    },
+    failLiveSave() {
+      for (const listener of saveFailedListeners) listener(null);
+    },
+    failHistorySaves() {
+      failHistorySaves = true;
     },
   };
 }
@@ -145,7 +170,8 @@ afterEach(() => {
 });
 
 async function setup(overrides: { seed?: number; random?: () => number } = {}) {
-  const { storage } = makeFakeStorage();
+  const fake = makeFakeStorage();
+  const { storage } = fake;
   const worker = makeFakeWorker();
   const seed = overrides.seed ?? 42;
   const random = overrides.random ?? (() => 0.5);
@@ -156,7 +182,7 @@ async function setup(overrides: { seed?: number; random?: () => number } = {}) {
     createDefaultState: () => createDefaultBattleState(seed),
   });
   createdAppStates.push(appState);
-  return { appState, storage, worker };
+  return { appState, storage, worker, fake };
 }
 
 describe('createAppState', () => {
@@ -721,5 +747,87 @@ describe('settings (spec §14.9)', () => {
   it('starts from the documented defaults', async () => {
     const { appState } = await setup();
     expect(appState.settings).toEqual(DEFAULT_SETTINGS);
+  });
+});
+
+function liveRecordWithSeed(seed: number): LiveRecord {
+  return {
+    appVersion: '1.0.0',
+    mode: 'odds',
+    state: createDefaultBattleState(seed),
+    snapshots: [],
+    pendingAnswers: [],
+    decisionLog: [],
+    winChanceTrace: [],
+    aggregate: null,
+    marginalNotes: [],
+  };
+}
+
+describe('another tab and failed saves (spec §14.7, §14.8)', () => {
+  it('re-reads the live document when another tab writes it, and says so briefly', async () => {
+    vi.useFakeTimers();
+    try {
+      const { appState, fake } = await setup();
+      fake.writeFromOtherTab(liveRecordWithSeed(77));
+      await vi.waitFor(() => expect(appState.battleState.seed).toBe(77));
+      expect(appState.updatedInAnotherTab).toBe(true);
+      vi.advanceTimersByTime(UPDATED_ELSEWHERE_NOTE_MS);
+      expect(appState.updatedInAnotherTab).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('while previewing, keeps the preview and swaps only the parked live document', async () => {
+    const { appState, storage, fake } = await setup();
+    const savedId = await storage.history.save({
+      ...liveRecordWithSeed(99),
+      savedAt: 1,
+      name: 'saved fight',
+      origin: 'manual',
+      run: null,
+    });
+    await appState.openHistoryEntry(savedId);
+
+    fake.writeFromOtherTab(liveRecordWithSeed(77));
+    await vi.waitFor(() => expect(appState.updatedInAnotherTab).toBe(true));
+    expect(appState.battleState.seed).toBe(99);
+
+    appState.returnToLive();
+    expect(appState.battleState.seed).toBe(77);
+  });
+
+  it('never writes back a read-only record from a newer build', async () => {
+    const { appState, fake } = await setup();
+    const newer = liveRecordWithSeed(77);
+    fake.writeFromOtherTab(newer, true);
+    await vi.waitFor(() => expect(appState.readOnly).toBe(true));
+
+    appState.editConfig((state) => ({ ...state, dieTrainWaits: true }));
+    expect(fake.liveRecord).toBe(newer);
+  });
+
+  it('reports a failed live save', async () => {
+    const { appState, fake } = await setup();
+    expect(appState.saveFailed).toBe(false);
+    fake.failLiveSave();
+    expect(appState.saveFailed).toBe(true);
+  });
+
+  it('reports a failed save of the outgoing live state on adopting a preview', async () => {
+    const { appState, storage, fake } = await setup();
+    const savedId = await storage.history.save({
+      ...liveRecordWithSeed(99),
+      savedAt: 1,
+      name: 'saved fight',
+      origin: 'manual',
+      run: null,
+    });
+    await appState.openHistoryEntry(savedId);
+    fake.failHistorySaves();
+
+    appState.editConfig((state) => ({ ...state, dieTrainWaits: true }));
+    await vi.waitFor(() => expect(appState.saveFailed).toBe(true));
   });
 });

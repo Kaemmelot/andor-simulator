@@ -54,6 +54,8 @@
   "selector_row_heroes": "Heroes",
   "selector_row_config": "Creature, group and settings",
   "storage_unavailable": "This browser is not allowing storage - the simulator works, but nothing is saved and a reload starts over.",
+  "storage_save_failed": "Saving failed - recent changes may be lost. Is the device's storage full?",
+  "storage_updated_in_another_tab": "Updated in another tab - reloaded here.",
   "app_loading": "Loading...",
   "rail_progress_label": "Fights completed",
   "help_open": "Explain",

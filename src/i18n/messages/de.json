@@ -54,6 +54,8 @@
   "selector_row_heroes": "Helden",
   "selector_row_config": "Kreatur, Gruppe und Einstellungen",
   "storage_unavailable": "Dieser Browser erlaubt keinen Speicher - der Kampfsimulator läuft, aber nichts wird gesichert und ein Neuladen setzt alles zurück.",
+  "storage_save_failed": "Speichern fehlgeschlagen - die letzten Änderungen sind womöglich verloren. Ist der Speicher des Geräts voll?",
+  "storage_updated_in_another_tab": "In einem anderen Tab geändert - hier neu geladen.",
   "app_loading": "Wird geladen ...",
   "rail_progress_label": "Abgeschlossene Kämpfe",
   "help_open": "Erklären",
