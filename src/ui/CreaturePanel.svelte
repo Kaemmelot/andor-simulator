@@ -33,6 +33,7 @@
     issues,
     onUpdate,
     onReshuffle,
+    fightStarted = false,
   }: {
     creature: CreatureState;
     setup: SetupInputs;
@@ -41,6 +42,8 @@
     onUpdate: (updater: (creature: CreatureState) => CreatureState) => void;
     /** Unpins the dragon stack and deals a fresh one (spec §9.8, §13.5). */
     onReshuffle: () => void;
+    /** Once a round has been played the stack is the table's record of used cards: no re-deal. */
+    fightStarted?: boolean;
   } = $props();
 
   const ALL_CARDS: CardId[] = DRAGON_CARDS.map((card) => card.id);
@@ -190,6 +193,7 @@
           onConfirm={(cards) =>
             onUpdate((c) => ({ ...c, dragonCards: cards, dragonCardsPinned: true }))}
           {onReshuffle}
+          reshuffleDisabled={fightStarted}
         />
       </div>
     </details>

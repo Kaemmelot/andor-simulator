@@ -680,3 +680,39 @@ describe('the lenient reader and lives (spec §4.3)', () => {
     expect(warnings).toEqual([]);
   });
 });
+
+describe('policy: DP-CARD thresholds and buffers', () => {
+  it('under itemsPolicy always, shields anything that costs something — even an item', () => {
+    const items = {
+      helm: true,
+      runeStones: false,
+      brewPortions: 0 as const,
+      shieldUses: 1 as const,
+      herbs: [],
+    };
+    const state = dragonState('lose', ['card2', 'card4'], [hero('archer', { strength: 1, items })]);
+    // Strength 1 is unpayable, so the forced item branch costs the helm — under `auto` no shield.
+    expect(autoAnswer(state).kind).toBe('effect');
+    expect(autoAnswer({ ...state, policy: { ...state.policy, itemsPolicy: 'always' } }).kind).toBe(
+      'shield',
+    );
+  });
+
+  it('counts the willpower buffer before a loss can knock a hero out', () => {
+    // 3 WP with a +3 buffer survives card 5's 3-point loss, so there is no knock-out to shield.
+    const heroes = [hero('warrior', { currentWillpower: 3, wpModifier: 3, items: shieldItems() })];
+    const state = dragonState('win', ['card5', 'card4'], heroes);
+    expect(autoAnswer(state)).toMatchObject({ kind: 'effect' });
+  });
+
+  it('reads strengthThreshold: a loss under it is taken, at it is shielded', () => {
+    const heroes = [hero('warrior', { items: shieldItems() })];
+    const state = dragonState('win', ['card1', 'card4'], heroes); // strength loss of 2
+    expect(autoAnswer({ ...state, policy: { ...state.policy, strengthThreshold: 3 } }).kind).toBe(
+      'effect',
+    );
+    expect(autoAnswer({ ...state, policy: { ...state.policy, strengthThreshold: 2 } }).kind).toBe(
+      'shield',
+    );
+  });
+});

@@ -23,12 +23,14 @@
     cardWillpowerGain,
     onConfirm,
     onReshuffle,
+    reshuffleDisabled = false,
   }: {
     stack: readonly CardId[];
     pinned: boolean;
     cardWillpowerGain: number;
     onConfirm: (cards: CardId[]) => void;
     onReshuffle: () => void;
+    reshuffleDisabled?: boolean;
   } = $props();
 
   type Item = StackRow & { [SHADOW_ITEM_MARKER_PROPERTY_NAME]?: boolean };
@@ -93,7 +95,7 @@
     >
       {m.stack_editor_confirm()}
     </button>
-    <button type="button" class="selector-tab" onclick={onReshuffle}>
+    <button type="button" class="selector-tab" disabled={reshuffleDisabled} onclick={onReshuffle}>
       {m.stack_editor_reshuffle()}
     </button>
   </div>

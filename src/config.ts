@@ -50,7 +50,7 @@ export const AUTO_RUN_MAX_FIGHTS = 100_000; // unexposed ceiling
 // Versions — declared, bumped deliberately, independent axes. One bump does not reflexively
 // drag the others along: DB_VERSION changes only when a store or index does; SCHEMA_VERSION only
 // when the shape of a battle state does; BROADCAST_VERSION only when the message shape does.
-export const SCHEMA_VERSION = '1.0.0'; // shape of a BattleState
+export const SCHEMA_VERSION = '1.1.0'; // shape of a BattleState
 export const DB_VERSION = 1; // IndexedDB stores and indexes only
 export const BROADCAST_VERSION = 1; // the `v` on every BroadcastChannel message
 

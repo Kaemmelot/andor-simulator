@@ -171,11 +171,14 @@
   /** Unpins the dragon stack and deals a fresh one: `reseed` re-deals an unpinned stack, and needs a
    *  seed that differs from the last or the "new" stack would be the same one again. */
   function reshuffleDragon(): void {
+    // Mid-fight the stack records which cards the table has used up; re-dealing would bring them back.
     appState?.editBattleState((s) =>
-      reseed(
-        { ...s, creature: { ...s.creature, dragonCardsPinned: false } },
-        Math.floor(Math.random() * 2 ** 32),
-      ),
+      s.round > 0
+        ? s
+        : reseed(
+            { ...s, creature: { ...s.creature, dragonCardsPinned: false } },
+            Math.floor(Math.random() * 2 ** 32),
+          ),
     );
   }
 
@@ -387,6 +390,7 @@
               issues={state.issues}
               onUpdate={updateCreature}
               onReshuffle={reshuffleDragon}
+              fightStarted={editable.round > 0}
             />
           {:else if openPanel === 'group'}
             <GroupPanel

@@ -32,6 +32,7 @@ import {
   checkCardAnswer,
   forcedOption,
   KNOCK_OUT_RESTORE,
+  STRENGTH_FLOOR,
   sectionOf,
 } from './card';
 import { brewDoubledValue, diceCountForWillpower, oppositeFace, rollDie } from './dice';
@@ -824,7 +825,7 @@ function knockOutZeroedHeroes(heroes: HeroState[]): void {
     if (!hero.participating) continue;
     if (hero.currentWillpower === 0) {
       hero.participating = false;
-      hero.strength = Math.max(1, hero.strength - 1);
+      hero.strength = Math.max(STRENGTH_FLOOR, hero.strength - 1);
       hero.currentWillpower = KNOCK_OUT_RESTORE;
     }
   }

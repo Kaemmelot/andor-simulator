@@ -9,7 +9,7 @@ import {
 
 describe('config', () => {
   it('declares the three version axes independently', () => {
-    expect(SCHEMA_VERSION).toBe('1.0.0');
+    expect(SCHEMA_VERSION).toBe('1.1.0');
     expect(DB_VERSION).toBe(1);
     expect(BROADCAST_VERSION).toBe(1);
   });
