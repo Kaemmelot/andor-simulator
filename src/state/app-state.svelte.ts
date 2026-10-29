@@ -563,6 +563,13 @@ class AppStateImpl {
     return this.#finishStep(result, roundDieOverrides);
   }
 
+  /** `autopilotStep()` until the battle ends (spec §10.11's "Advance to the end"). */
+  autopilotToEnd(): StepResult {
+    let result = this.autopilotStep();
+    while (result.kind !== 'done') result = this.autopilotStep();
+    return result;
+  }
+
   /** Records the live state as the snapshot of the round it is about to play, unless that round
    *  has started already: answers given this round, or a step taken without one (`play` peeks
    *  the first decision before answering it), which leaves `round` matching the last snapshot. */

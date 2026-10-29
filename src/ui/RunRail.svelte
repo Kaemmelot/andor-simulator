@@ -195,7 +195,7 @@
       </div>
 
       <p class="nums text-sm">
-        {m.rail_mean_rounds()}:
+        {mode === 'autopilot' ? m.rail_mean_rounds_remaining() : m.rail_mean_rounds()}:
         {#if meanRounds === null}
           &mdash;
         {:else}

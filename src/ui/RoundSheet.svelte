@@ -30,6 +30,7 @@
     legalDieValues,
     modifierText,
     peekCurrentDecision,
+    policyChosenHeroes,
     pumpRound,
     rewindIndexForRow,
     rowIsResolved,
@@ -58,6 +59,9 @@
     onStepBack,
     onNameFight,
     finishedFightAutosaveId,
+    onAdvance,
+    onAdvanceToEnd,
+    autopilot = false,
     initialSteps = 0,
     initialHeadExpanded = false,
   }: {
@@ -81,6 +85,11 @@
     /** Promotes the battle-end autosave to a named entry (spec §10.13); resolves to whether the
      *  name was saved. */
     onNameFight: (name: string) => Promise<boolean>;
+    /** `autopilot`'s two buttons (spec §10.11): the policy plays out this round, or the battle. */
+    onAdvance: () => StepResult;
+    onAdvanceToEnd: () => StepResult;
+    /** The sheet in `autopilot`: the same rows, every affordance inert, answered by the policy. */
+    autopilot?: boolean;
     /** `null` once nothing is promotable — before any battle has ended, or after anything else
      *  has mutated the session (spec §10.13, §14.7). */
     finishedFightAutosaveId: number | null;
@@ -168,10 +177,13 @@
   const currentDecision = $derived(frozen === null ? peekCurrentDecision(battleState) : null);
   /** A frozen round is a record, not a form: its affordances are spent and its edits belong to the
    *  round now starting. Re-opening an applied round is step-back's job (spec §10.10, ticket 17). */
-  const readOnly = $derived(frozen !== null);
+  const readOnly = $derived(frozen !== null || autopilot);
   /** `answeredDecisions[i]` is the decision `roundAnswers[i]` answered — one replay per change,
    *  shared by every row affordance and the live memory. */
   const answeredDecisions = $derived(frozen === null ? roundDecisions(battleState) : []);
+  const policyHeroes = $derived(
+    frozen?.policyHeroes ?? policyChosenHeroes(battleState, answeredDecisions),
+  );
   const liveMemory = $derived(sheetMemoryFromAnswers(battleState, answeredDecisions));
   const memory = $derived(frozen?.memory ?? liveMemory);
   const roundHeroes = $derived(frozen?.heroes ?? battleState.heroes);
@@ -492,7 +504,7 @@
       >
         <span>
           {m.round_sheet_head_summary({ round: roundNumber, count: participatingCount })}
-          {#if readOnly}
+          {#if frozen !== null}
             &middot; {m.round_sheet_applied_round()}
           {/if}
         </span>
@@ -512,6 +524,7 @@
             <input
               type="checkbox"
               checked={battleState.dieTrainWaits}
+              disabled={autopilot}
               onchange={(e) =>
                 onEditBattleState((s) => ({
                   ...s,
@@ -663,9 +676,14 @@
               {heroLabel(row.hero)}
             </button>
           </h3>
-          <span class="nums">{rowStateLabel(row)}</span>
+          <span class="nums">
+            {#if policyHeroes.has(row.hero)}
+              <span class="text-xs text-(--color-ink-soft)">{m.round_sheet_policy_chose()}</span>
+            {/if}
+            {rowStateLabel(row)}
+          </span>
         </div>
-        {#if row.state === 'current' && cd?.id === 'DP-ARCHER-STOP' && cd.hero === row.hero}
+        {#if !autopilot && row.state === 'current' && cd?.id === 'DP-ARCHER-STOP' && cd.hero === row.hero}
           {@const archerDrawIndex = cd.roundProgress.drawIndex - 1}
           {@const archerOverride = battleState.roundDieOverrides[archerDrawIndex] ?? null}
           <div class="flex flex-wrap items-center gap-2 py-2 pl-4 text-sm">
@@ -837,9 +855,16 @@
     </p>
 
     <div class="flex gap-2">
-      {#if readOnly}
+      {#if frozen !== null}
         <button type="button" class="selector-tab" bind:this={applyControl} onclick={applyRound}>
           {m.round_sheet_apply()}
+        </button>
+      {:else if autopilot}
+        <button type="button" class="selector-tab" onclick={onAdvance}>
+          {m.round_sheet_advance_round()}
+        </button>
+        <button type="button" class="selector-tab" onclick={onAdvanceToEnd}>
+          {m.round_sheet_advance_to_end()}
         </button>
       {:else if currentDecision !== null}
         <button type="button" class="selector-tab" disabled={revealHero !== null} onclick={next}>

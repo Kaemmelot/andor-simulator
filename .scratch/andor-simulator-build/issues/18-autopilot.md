@@ -1,6 +1,6 @@
 # 18: `autopilot`
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 17
 
 **What to build:** the third mode, which is the second one with a different decision provider. The

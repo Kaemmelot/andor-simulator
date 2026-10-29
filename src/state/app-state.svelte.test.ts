@@ -609,6 +609,13 @@ describe('stepping (spec §5.4, §14.7)', () => {
     expect(appState.snapshots).toContain(before);
   });
 
+  it('autopilotToEnd plays rounds until the battle has an outcome', async () => {
+    const { appState } = await setup();
+    appState.setMode('autopilot');
+    expect(appState.autopilotToEnd().kind).toBe('done');
+    expect(appState.battleState.outcome).not.toBeNull();
+  });
+
   it('autopilotStep keeps the round’s die overrides on its snapshot, as step() does', async () => {
     const { appState } = await setup();
     // Started in `play`, so the round's snapshot is taken before the table overrides a die.

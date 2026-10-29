@@ -56,6 +56,9 @@
             <div class="flex flex-wrap items-center justify-between gap-2 py-1">
               <span>{HERO_EMOJI[row.hero]} {heroLabel(row.hero)}</span>
               <span class="flex flex-wrap items-center gap-2 text-xs text-(--color-ink-soft)">
+                {#if past.policyHeroes.has(row.hero)}
+                  <span>{m.round_sheet_policy_chose()}</span>
+                {/if}
                 {#if dice !== null && dice.length > 0}
                   <span class="nums">{dice.map((die) => die.natural).join(', ')}</span>
                 {/if}

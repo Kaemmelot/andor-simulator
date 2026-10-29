@@ -767,6 +767,19 @@ function playRoundToEnd(state: BattleState) {
   return result;
 }
 
+describe('policyHeroes (spec §10.11, ticket 18)', () => {
+  it('names the rows the auto-policy answered, and none when the operator did', () => {
+    const round0 = makeState();
+    let byPolicy = step(round0);
+    while (byPolicy.kind === 'awaiting') {
+      byPolicy = step(byPolicy.state, { ...defaultAnswerFor(byPolicy.at), answerer: 'auto' });
+    }
+    const byHand = playRoundToEnd(round0);
+    expect(frozenRoundFrom(round0, 1, byPolicy.state.log).policyHeroes.size).toBeGreaterThan(0);
+    expect(frozenRoundFrom(round0, 1, byHand.state.log).policyHeroes.size).toBe(0);
+  });
+});
+
 describe('answersForRound and frozenRoundFrom (spec §10.12, ticket 17)', () => {
   it('rebuilds an earlier round from the permanent log alone, matching what it produced live', () => {
     // The default gor is weak enough to die in round 1 under `defaultAnswerFor`'s own answers;

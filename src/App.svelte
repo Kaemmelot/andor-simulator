@@ -48,8 +48,8 @@
   // The rail's `[ Game values | Next step ]` switch (spec §10.2, §10.5's own ASCII, ticket 15):
   // exclusive views, local to this component rather than persisted — it is "which half of the
   // screen you're looking at right now", not a fact about the battle. Only `play` has a round
-  // sheet to switch to yet (`autopilot` sharing it is ticket 18's), so leaving the mode drops
-  // straight back to `Game values` rather than stranding the switch on a view with nothing to show.
+  // sheet to switch to in `odds`, so leaving for it drops straight back to `Game values` rather
+  // than stranding the switch on a view with nothing to show.
   let showRoundSheet = $state(false);
 
   $effect(() => {
@@ -132,7 +132,7 @@
 
   function onModeChange(mode: BattleMode): void {
     appState?.setMode(mode);
-    if (mode !== 'play') showRoundSheet = false;
+    if (mode === 'odds') showRoundSheet = false;
   }
 
   // -------------------------------------------------------------------------
@@ -292,7 +292,7 @@
         </p>
       {/if}
 
-      {#if state.mode === 'play'}
+      {#if state.mode !== 'odds'}
         <!-- The two-way switch (spec §10.2's own ASCII, ticket 15): exclusive views, the pending
              prompt never mirrored into it. -->
         <div role="tablist" aria-label={m.round_sheet_view_next_step()} class="flex gap-2">
@@ -319,8 +319,11 @@
         </div>
       {/if}
 
-      {#if state.mode === 'play' && showRoundSheet}
+      {#if state.mode !== 'odds' && showRoundSheet}
         <RoundSheet
+          autopilot={state.mode === 'autopilot'}
+          onAdvance={() => state.autopilotStep()}
+          onAdvanceToEnd={() => state.autopilotToEnd()}
           initialSteps={harness.sheetSteps}
           initialHeadExpanded={harness.sheetHeadOpen}
           battleState={state.battleState}
@@ -348,7 +351,7 @@
         />
       {/if}
 
-      {#if !(state.mode === 'play' && showRoundSheet) && openPanel !== null && editable !== null}
+      {#if !(state.mode !== 'odds' && showRoundSheet) && openPanel !== null && editable !== null}
         <div class="panel p-4">
           {#if openPanel.startsWith('hero:')}
             {@const kind = openPanel.slice(5) as HeroKind}

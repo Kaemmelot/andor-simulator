@@ -440,6 +440,21 @@ export interface FrozenRound {
   memory: SheetMemory;
   /** That round's starting roster — the head reads participation and hours off it. */
   heroes: HeroState[];
+  /** The rows the auto-policy answered something for (spec §10.11). */
+  policyHeroes: Set<HeroKind>;
+}
+
+/** The rows whose answers this round came from the auto-policy rather than the operator — what
+ *  `autopilot`'s "the policy chose this" note reads. */
+export function policyChosenHeroes(
+  state: BattleState,
+  points: readonly DecisionPoint[] = roundDecisions(state),
+): Set<HeroKind> {
+  const heroes = new Set<HeroKind>();
+  points.forEach((point, i) => {
+    if (state.roundAnswers[i]?.answerer === 'auto') heroes.add(rowHeroOf(point));
+  });
+  return heroes;
 }
 
 /** Recovers the `Answer[]` a past round was actually resolved with, from the battle's own
@@ -478,7 +493,9 @@ export function frozenRoundFrom(
   if (result.kind === 'awaiting') {
     throw new Error(`round-sheet: round ${round} did not resolve from its own logged answers`);
   }
-  const memory = sheetMemoryFromAnswers({ ...startState, roundAnswers: answers });
+  const replayed = { ...startState, roundAnswers: answers };
+  const points = roundDecisions(replayed);
+  const memory = sheetMemoryFromAnswers(replayed, points);
   return {
     round,
     rows: buildRows(
@@ -491,6 +508,7 @@ export function frozenRoundFrom(
     progress: result.roundProgress,
     memory,
     heroes: startState.heroes,
+    policyHeroes: policyChosenHeroes(replayed, points),
   };
 }
 
