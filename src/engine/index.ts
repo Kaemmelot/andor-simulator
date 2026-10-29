@@ -35,6 +35,7 @@ export type {
   WizardFlipValue,
 } from './battle';
 export {
+  creatureDiceCount,
   effectiveCreatureWillpower,
   effectiveWillpower,
   loadBattleState,
@@ -43,6 +44,18 @@ export {
   roundDecisions,
   step,
 } from './battle';
+
+export type { CardAllocation, CardAnswer, CardOutcome, CardSituation, ItemKind } from './card';
+export {
+  allocationProgress,
+  branchAvailable,
+  capacityOf,
+  checkCardAnswer,
+  forcedOption,
+  heldItems,
+  requiredTotal,
+  sectionOf,
+} from './card';
 
 export type {
   CardId,

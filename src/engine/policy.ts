@@ -20,9 +20,20 @@ import {
   type RoundProgress,
   type RoundProgressHero,
   type RunestoneValue,
-  effectiveCreatureWillpower,
+  creatureDiceCount,
   wouldKnockOut,
 } from './battle';
+import {
+  type CardAllocation,
+  type CardAnswer,
+  type HeldItem,
+  WILLPOWER_CAP,
+  applyCardAnswer,
+  branchAvailable,
+  capacityOf,
+  heldItems,
+  isInertItem,
+} from './card';
 import { HERO_BOARDS, type Die, type HeroKind, heroDiceTable } from './domain';
 import { diceCountForWillpower, oppositeFace } from './dice';
 import {
@@ -48,6 +59,9 @@ export const POLICY_ASSUMPTIONS = [
   // group's consumables first (spec §7.7). Accepted, not fixed.
   'greedy-allocation-in-hero-order',
   'overtime-always-taken-when-legal',
+  'card-gains-go-to-the-lowest-willpower-non-wizard',
+  'card-exchange-always-declined',
+  'card-item-branch-prefers-strength',
   'hero-order-tie-breaks-throughout',
 ] as const;
 
@@ -108,7 +122,7 @@ function heroProjectedDieValue(hero: RoundProgressHero): number {
 
 /** The creature's `strength + strModifier + E[die value]`, exact (spec §7.3). */
 export function creatureExpectedBattleValue(creature: CreatureState): number {
-  const diceCount = diceCountForWillpower(creature.dice, effectiveCreatureWillpower(creature));
+  const diceCount = creatureDiceCount(creature);
   // A creature always adds identical dice when that gives a higher value (GAME_RULES.md §9).
   return (
     creature.strength + creature.strModifier + expectedValue(creature.dice.die, diceCount, true)
@@ -359,6 +373,8 @@ export function policy(point: DecisionPoint, state: BattleState): Answer {
       return herb(point, state);
     case 'DP-SHIELD':
       return shield(point, state);
+    case 'DP-CARD':
+      return card(point, state);
   }
 }
 
@@ -600,4 +616,244 @@ function shield(point: Point<'DP-SHIELD'>, state: BattleState): Answer {
       ? point.lossIfUnshielded > 0
       : point.wouldKnockOut || point.lossIfUnshielded >= state.policy.shieldThreshold;
   return answer('DP-SHIELD', raise ? 'shield' : 'no-shield', rationale);
+}
+
+// ---------------------------------------------------------------------------
+// The dragon's cards (spec §9.6)
+// ---------------------------------------------------------------------------
+
+type CardPoint = Point<'DP-CARD'>;
+type CardEffect = CardPoint['effects'][number];
+
+const ITEM_ORDER: Record<HeldItem['item'], number> = {
+  herb: 0,
+  brew: 1,
+  helm: 2,
+  runeStones: 3,
+  shield: 4,
+};
+
+/** Hero order is array order; a hero's rank breaks every tie below (spec §7.8). */
+function rankIn(participants: readonly HeroState[], kind: HeroKind): number {
+  return participants.findIndex((hero) => hero.kind === kind);
+}
+
+/** Lowest willpower first, ties to hero order; wizards only when nobody else is eligible. */
+function lowestWillpower(candidates: HeroState[], participants: HeroState[]): HeroState[] {
+  const nonWizards = candidates.filter((hero) => !HERO_BOARDS[hero.kind].mayFlipOneDie);
+  const pool = nonWizards.length > 0 ? nonWizards : candidates;
+  return [...pool].sort(
+    (a, b) =>
+      a.currentWillpower - b.currentWillpower ||
+      rankIn(participants, a.kind) - rankIn(participants, b.kind),
+  );
+}
+
+/** The strongest hero on the strength track alone (allies count for nothing), ties to hero order. */
+function strongest(
+  heroes: readonly HeroState[],
+  strength: Map<HeroKind, number>,
+): HeroState | undefined {
+  return heroes
+    .filter((hero) => (strength.get(hero.kind) ?? 1) > 1)
+    .sort((a, b) => (strength.get(b.kind) ?? 0) - (strength.get(a.kind) ?? 0))[0];
+}
+
+/** One point at a time from whoever is strongest: a lone strongest hero pays all, equals split. */
+function strengthLosses(participants: HeroState[], amount: number): CardAllocation[] {
+  const strength = new Map(participants.map((hero) => [hero.kind, hero.strength]));
+  const paid = new Map<HeroKind, number>();
+  for (let i = 0; i < amount; i += 1) {
+    const hero = strongest(participants, strength);
+    if (hero === undefined) break;
+    strength.set(hero.kind, (strength.get(hero.kind) ?? 1) - 1);
+    paid.set(hero.kind, (paid.get(hero.kind) ?? 0) + 1);
+  }
+  return [...paid].map(([hero, amount]) => ({ hero, amount }));
+}
+
+/** Avoid the knock-out first, then touch fewer heroes (spec §9.6). */
+function willpowerLosses(
+  participants: HeroState[],
+  effects: CardPoint['effects'],
+): { option: 0 | 1; allocation: CardAllocation[] } {
+  const single = effects.findIndex((e) => e.kind === 'loseWillpower' && e.scope === 'hero');
+  const group = effects.findIndex((e) => e.kind === 'loseWillpower' && e.scope === 'group');
+  const singleEffect = effects[single];
+  const groupEffect = effects[group];
+  const lowest = [...participants].sort(
+    (a, b) =>
+      a.currentWillpower + a.wpModifier - (b.currentWillpower + b.wpModifier) ||
+      rankIn(participants, a.kind) - rankIn(participants, b.kind),
+  );
+  const asSingle = (
+    hero: HeroState | undefined,
+  ): { option: 0 | 1; allocation: CardAllocation[] } => ({
+    option: single as 0 | 1,
+    allocation: hero === undefined ? [] : [{ hero: hero.kind }],
+  });
+
+  if (singleEffect === undefined || singleEffect.kind !== 'loseWillpower') {
+    // Only a group branch: spread it from the highest downwards below.
+  } else {
+    const affordable = lowest.find((hero) => !wouldKnockOut(hero, singleEffect.amount));
+    if (affordable !== undefined || groupEffect === undefined)
+      return asSingle(affordable ?? lowest[0]);
+  }
+  if (groupEffect === undefined || groupEffect.kind !== 'loseWillpower') return asSingle(lowest[0]);
+
+  const remaining = new Map(participants.map((hero) => [hero.kind, capacityOf(groupEffect, hero)]));
+  const paid = new Map<HeroKind, number>();
+  const start = new Map(remaining);
+  for (let i = 0; i < groupEffect.amount; i += 1) {
+    const highest = participants
+      .filter((hero) => (remaining.get(hero.kind) ?? 0) > 0)
+      .sort((a, b) => (remaining.get(b.kind) ?? 0) - (remaining.get(a.kind) ?? 0))[0];
+    if (highest === undefined) break;
+    remaining.set(highest.kind, (remaining.get(highest.kind) ?? 0) - 1);
+    paid.set(highest.kind, (paid.get(highest.kind) ?? 0) + 1);
+  }
+  const knockedOut = participants.filter(
+    (hero) => (paid.get(hero.kind) ?? 0) >= (start.get(hero.kind) ?? 1),
+  ).length;
+  if (knockedOut > 0) return asSingle(lowest[0]); // ties, and any unavoidable knock-out, go single
+  return {
+    option: group as 0 | 1,
+    allocation: [...paid].map(([hero, amount]) => ({ hero, amount })),
+  };
+}
+
+/** Which item card 2 takes when its item branch is forced: unlocked first, then inert, kind, uses. */
+function itemToGive(participants: HeroState[], state: BattleState): HeldItem | undefined {
+  const rank = (held: HeldItem): number[] => {
+    const hero = participants.find((candidate) => candidate.kind === held.hero);
+    if (hero === undefined) return [9];
+    const flag =
+      held.item === 'brew'
+        ? hero.locks.brew
+        : held.item === 'shield'
+          ? hero.locks.shield
+          : held.item === 'herb'
+            ? (hero.items.herbs[held.tokenIndex ?? 0]?.locked ?? false)
+            : false;
+    const uses =
+      held.item === 'brew'
+        ? hero.items.brewPortions
+        : held.item === 'shield'
+          ? hero.items.shieldUses
+          : 1;
+    return [
+      locked(state, flag) ? 1 : 0,
+      isInertItem(hero, held.item) ? 0 : 1,
+      ITEM_ORDER[held.item],
+      uses,
+      rankIn(participants, held.hero),
+      held.tokenIndex ?? 0,
+    ];
+  };
+  return heldItems(participants).sort((a, b) => {
+    const ra = rank(a);
+    const rb = rank(b);
+    for (let i = 0; i < ra.length; i += 1) {
+      const d = (ra[i] ?? 0) - (rb[i] ?? 0);
+      if (d !== 0) return d;
+    }
+    return 0;
+  })[0];
+}
+
+/** The effect branch `auto` takes, as an answer (spec §9.6). */
+function planEffect(point: CardPoint, state: BattleState): CardAnswer {
+  const { effects, participants } = point;
+  if (effects.length === 2 && effects.every((effect) => effect.kind === 'loseWillpower')) {
+    return { kind: 'effect', ...willpowerLosses(participants, effects) };
+  }
+  // Strength over an item (card 2's draw/lose) unless the group cannot pay it in full.
+  const option: 0 | 1 =
+    effects.length < 2 ? 0 : (point.forcedOption ?? (effects[0]?.kind === 'loseItem' ? 1 : 0));
+  const effect = effects[option];
+  const answer: CardAnswer = { kind: 'effect', option: effects.length < 2 ? undefined : option };
+  if (effect === undefined) return answer;
+
+  switch (effect.kind) {
+    case 'loseStrength': {
+      if (effect.scope === 'group')
+        return { ...answer, allocation: strengthLosses(participants, effect.amount) };
+      const strength = new Map(participants.map((hero) => [hero.kind, hero.strength]));
+      const target = strongest(participants, strength) ?? participants[0];
+      return { ...answer, allocation: target === undefined ? [] : [{ hero: target.kind }] };
+    }
+    case 'gainWillpower': {
+      const allocation: CardAllocation[] = [];
+      let remaining = effect.amount;
+      const eligible = participants.filter((hero) => hero.currentWillpower < WILLPOWER_CAP);
+      for (const hero of lowestWillpower(eligible, participants)) {
+        if (remaining <= 0) break;
+        const amount = Math.min(remaining, WILLPOWER_CAP - hero.currentWillpower);
+        allocation.push({ hero: hero.kind, amount });
+        remaining -= amount;
+      }
+      return { ...answer, allocation };
+    }
+    case 'raiseWillpower': {
+      const below = participants.filter((hero) => hero.currentWillpower < effect.to);
+      const target = lowestWillpower(below, participants)[0];
+      return { ...answer, allocation: target === undefined ? [] : [{ hero: target.kind }] };
+    }
+    case 'refillBrew':
+      return {
+        ...answer,
+        allocation: participants
+          .filter((hero) => hero.items.brewPortions === 1)
+          .slice(0, effect.upTo)
+          .map((hero) => ({ hero: hero.kind })),
+      };
+    case 'loseItem': {
+      const given = itemToGive(participants, state);
+      return { ...answer, allocation: given === undefined ? [] : [given] };
+    }
+    default:
+      // The trade (card 4) is always declined; the rest carry nothing to allocate.
+      return { ...answer, allocation: [] };
+  }
+}
+
+/**
+ * §9.6: block when the planned effect would knock a hero out, costs the group `shieldThreshold`
+ * willpower in total, or costs `strengthThreshold` strength — then the first hero in hero order
+ * holding an unlocked charge pays it. Otherwise take the effect as planned.
+ */
+function card(point: CardPoint, state: BattleState): Answer {
+  const plan = planEffect(point, state);
+  const result = applyCardAnswer(point.effects, point.participants.map(cloneHeroForPlan), plan);
+  const rationale: Rationale = {
+    kind: 'DP-CARD',
+    strengthCost: result.strengthLost,
+    willpowerCost: result.willpowerLost,
+    wouldKnockOut: result.zeroed.length > 0,
+  };
+
+  if (point.blockable) {
+    const always = state.policy.itemsPolicy === 'always';
+    const worthIt = always
+      ? result.strengthLost + result.willpowerLost > 0 || result.itemLost
+      : result.zeroed.length > 0 ||
+        result.willpowerLost >= state.policy.shieldThreshold ||
+        result.strengthLost >= state.policy.strengthThreshold;
+    if (worthIt) {
+      const raiser = point.participants.find(
+        (hero) => point.shielders.includes(hero.kind) && !locked(state, hero.locks.shield),
+      );
+      if (raiser !== undefined)
+        return answer('DP-CARD', { kind: 'shield', hero: raiser.kind }, rationale);
+    }
+  }
+  return answer('DP-CARD', plan, rationale);
+}
+
+function cloneHeroForPlan(hero: HeroState): HeroState {
+  return {
+    ...hero,
+    items: { ...hero.items, herbs: hero.items.herbs.map((token) => ({ ...token })) },
+  };
 }

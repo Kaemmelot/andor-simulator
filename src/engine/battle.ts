@@ -1,8 +1,8 @@
 // The round loop and resumption mechanism — see spec §5. `battle` never imports `policy`: it
 // only ever asks a decision point by yielding and applies whatever it is handed back.
 //
-// Dragons are out of scope here (spec §4.3 ticket 04): `step` only plays the
-// `health.unit === 'willpower'` path and throws if handed a `'lives'` creature.
+// A creature with `health.unit === 'lives'` (the dragon) takes the `R9`/`R10` branch of the round
+// loop instead of `R5b`–`R8` (spec §9): its card is the round's only consequence.
 
 import {
   DEFAULT_BREW_THRESHOLD,
@@ -18,10 +18,22 @@ import {
   DRAGON_CARDS,
   type Die,
   type DiceTable,
+  type Effect,
   HERO_BOARDS,
   type HeroKind,
   heroDiceTable,
 } from './domain';
+import {
+  type CardAnswer,
+  type CardOutcome,
+  type CardSituation,
+  applyCardAnswer,
+  applyLoss,
+  checkCardAnswer,
+  forcedOption,
+  KNOCK_OUT_RESTORE,
+  sectionOf,
+} from './card';
 import { brewDoubledValue, diceCountForWillpower, oppositeFace, rollDie } from './dice';
 import { resolveValue } from './expectations';
 import { type PrngState, createPrngState, next } from './rng';
@@ -151,7 +163,7 @@ export interface DieOverride {
 // Decision points (spec §4.7, §5.4, §5.8)
 // ---------------------------------------------------------------------------
 
-/** The nine-id union of spec §4.7. `DP-CARD` is declared but never fires until ticket 21. */
+/** The nine-id union of spec §4.7. `DP-SHIELD` never fires in a dragon fight; `DP-CARD` only does. */
 export type DecisionPointId =
   | 'DP-RETREAT'
   | 'DP-OVERTIME'
@@ -245,8 +257,7 @@ export interface RoundProgress {
 }
 
 // Every variant carries `roundProgress` (`ask` adds it), so the round sheet never loses a landed
-// die when the pending decision moves to another hero (spec §10.2). `DP-CARD` has no variant until
-// ticket 21 owns its shape.
+// die when the pending decision moves to another hero (spec §10.2).
 export type DecisionPoint =
   | {
       id: 'DP-RETREAT';
@@ -330,6 +341,24 @@ export type DecisionPoint =
       wouldKnockOut: boolean;
       roundProgress: RoundProgress;
       legalOptions: ShieldValue[];
+    }
+  | {
+      id: 'DP-CARD';
+      round: number;
+      card: CardId;
+      outcome: CardOutcome;
+      /** One effect, or two branches; card 1's gain already filled in. */
+      effects: Effect[];
+      blockable: boolean;
+      /** The heroes who took part, as the card finds them: items, strength and willpower right now. */
+      participants: HeroState[];
+      /** Who may raise a shield: a participant with a charge left, in hero order. */
+      shielders: HeroKind[];
+      /** The branch the section forces, or `null` (spec §9.5). */
+      forcedOption: 0 | 1 | null;
+      roundProgress: RoundProgress;
+      /** An allocation is free-form, so legality is `checkCardAnswer`, not a list — always empty. */
+      legalOptions: never[];
     };
 
 export type Answerer = 'auto' | 'human';
@@ -364,7 +393,14 @@ export type Rationale =
       brewThreshold: number;
     }
   | { kind: 'DP-HERB'; tokenBonus: 3 | 4 | null; shortfallClosed: number; tokensRetained: number }
-  | { kind: 'DP-SHIELD'; lossPrevented: number; wasKnockOut: boolean; shieldThreshold: number };
+  | { kind: 'DP-SHIELD'; lossPrevented: number; wasKnockOut: boolean; shieldThreshold: number }
+  | {
+      kind: 'DP-CARD';
+      /** What taking the effect as planned would cost the group, whether or not it was blocked. */
+      strengthCost: number;
+      willpowerCost: number;
+      wouldKnockOut: boolean;
+    };
 
 export type Answer =
   | { id: 'DP-RETREAT'; value: RetreatValue; answerer: Answerer; rationale: Rationale }
@@ -374,7 +410,8 @@ export type Answer =
   | { id: 'DP-WIZARD-FLIP'; value: WizardFlipValue; answerer: Answerer; rationale: Rationale }
   | { id: 'DP-BREW'; value: BrewValue; answerer: Answerer; rationale: Rationale }
   | { id: 'DP-HERB'; value: HerbValue; answerer: Answerer; rationale: Rationale }
-  | { id: 'DP-SHIELD'; value: ShieldValue; answerer: Answerer; rationale: Rationale };
+  | { id: 'DP-SHIELD'; value: ShieldValue; answerer: Answerer; rationale: Rationale }
+  | { id: 'DP-CARD'; value: CardAnswer; answerer: Answerer; rationale: Rationale };
 
 export interface LogEntry {
   round: number;
@@ -412,6 +449,12 @@ export function effectiveCreatureWillpower(creature: CreatureState): number {
   return creature.health.current + creature.wpModifier;
 }
 
+/** The creature's dice count this round. A dragon has no willpower row to read it from (spec §9.2). */
+export function creatureDiceCount(creature: CreatureState): number {
+  if (creature.health.unit === 'lives') return creature.dice.counts[0];
+  return diceCountForWillpower(creature.dice, effectiveCreatureWillpower(creature));
+}
+
 /** Every option is a string or a flat object (`WizardFlipValue`, `HerbValue`), so a shallow field
  *  compare is exact — and cheap enough for the worker, which checks every decision of every fight. */
 function isLegalValue(legalOptions: readonly unknown[], value: unknown): boolean {
@@ -433,14 +476,6 @@ export function wouldKnockOut(
   loss: number,
 ): boolean {
   return hero.currentWillpower - Math.max(0, loss - Math.max(0, hero.wpModifier)) <= 0;
-}
-
-/** Takes `loss` off this hero the way `R6` does — the willpower buffer absorbs first, then the
- *  persistent pool, which never drops below 0. */
-function applyLoss(hero: HeroState, loss: number): void {
-  const bufferAbsorbs = Math.min(Math.max(0, hero.wpModifier), loss);
-  hero.wpModifier -= bufferAbsorbs;
-  hero.currentWillpower = Math.max(0, hero.currentWillpower - (loss - bufferAbsorbs));
 }
 
 function allyBonusOf(allies: { thorald: boolean; dwarves: boolean }): number {
@@ -529,8 +564,16 @@ function* ask<Id extends DecisionPointId>(
     throw new Error(`battle: expected an answer to ${point.id}, got ${answer.id}`);
   }
   const options: readonly unknown[] = point.legalOptions;
-  if (!isLegalValue(options, answer.value)) {
-    throw new Error(`battle: ${JSON.stringify(answer.value)} is not a legal answer to ${point.id}`);
+  const illegal =
+    point.id === 'DP-CARD'
+      ? checkCardAnswer(point as unknown as CardSituation, answer.value as CardAnswer)
+      : isLegalValue(options, answer.value)
+        ? null
+        : 'not among the legal options';
+  if (illegal !== null) {
+    throw new Error(
+      `battle: ${JSON.stringify(answer.value)} is not a legal answer to ${point.id} (${illegal})`,
+    );
   }
   loop.log.push({
     round: loop.round,
@@ -775,6 +818,63 @@ function* resolveHero(
   }
 }
 
+/** R7 / R10 — every hero at current willpower 0 leaves, loses 1 strength (floor 1), is restored to 3. */
+function knockOutZeroedHeroes(heroes: HeroState[]): void {
+  for (const hero of heroes) {
+    if (!hero.participating) continue;
+    if (hero.currentWillpower === 0) {
+      hero.participating = false;
+      hero.strength = Math.max(1, hero.strength - 1);
+      hero.currentWillpower = KNOCK_OUT_RESTORE;
+    }
+  }
+}
+
+/**
+ * R9/R10 — turn the top card, ask the group, apply, and send the card where its outcome says
+ * (spec §9.4). Returns whether the dragon is dead: the removed card is the life lost.
+ */
+function* resolveCard(
+  loop: RoundLoopState,
+  diff: number,
+): Generator<DecisionPoint, boolean, Answer> {
+  const cardId = loop.creature.dragonCards[0];
+  if (cardId === undefined) throw new Error('battle: a dragon fight with no cards left');
+  const outcome: CardOutcome = diff > 0 ? 'win' : diff < 0 ? 'lose' : 'draw';
+  const { effects, blockable } = sectionOf(cardId, outcome, loop.creature.cardWillpowerGain);
+  const participants = loop.heroes.filter((hero) => hero.participating);
+
+  const answer = yield* ask(loop, {
+    id: 'DP-CARD',
+    card: cardId,
+    outcome,
+    effects,
+    blockable,
+    participants: participants.map(cloneHero),
+    shielders: blockable
+      ? participants.filter((hero) => hero.items.shieldUses > 0).map((hero) => hero.kind)
+      : [],
+    forcedOption: forcedOption(effects, participants),
+    legalOptions: [],
+  });
+
+  // A shield cancels the whole section and costs its raiser a charge; it never changes the card's fate.
+  if (answer.value.kind === 'shield') {
+    const raiser = participants.find(
+      (hero) => hero.kind === (answer.value as { hero: HeroKind }).hero,
+    );
+    if (raiser !== undefined) raiser.items.shieldUses = (raiser.items.shieldUses - 1) as 0 | 1;
+  } else {
+    applyCardAnswer(effects, participants, answer.value);
+  }
+  knockOutZeroedHeroes(loop.heroes); // R10
+
+  const cards = loop.creature.dragonCards;
+  cards.shift();
+  if (outcome !== 'win') cards.push(cardId);
+  return cards.length === 0;
+}
+
 function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, Answer> {
   // R1 — leave, then pay the hour
   for (const hero of loop.heroes) {
@@ -793,10 +893,8 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
   }
 
   // R4 — the creature rolls (GAME_RULES.md §1.3, §9); it always adds identical dice.
-  const creatureEffWp = effectiveCreatureWillpower(loop.creature);
-  const creatureDiceCount = diceCountForWillpower(loop.creature.dice, creatureEffWp);
   const creatureFaces: number[] = [];
-  for (let i = 0; i < creatureDiceCount; i += 1) {
+  for (let i = 0, count = creatureDiceCount(loop.creature); i < count; i += 1) {
     creatureFaces.push(drawDie(loop, loop.creature.dice.die));
   }
   const creatureDieValue = resolveValue(creatureFaces, true);
@@ -813,57 +911,55 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
 
   const diff = groupValue - creatureBattleValue;
 
-  // R5b — the shield, reactive, once the loss is known (GAME_RULES.md §7.1)
-  const shielded = new Set<HeroKind>();
-  if (diff < 0) {
-    const lossAmount = -diff;
-    for (const hero of participating) {
-      if (hero.items.shieldUses === 0) continue;
-      const legalOptions: ShieldValue[] = ['shield', 'no-shield'];
-      const answer = yield* ask(loop, {
-        id: 'DP-SHIELD',
-        hero: hero.kind,
-        lossIfUnshielded: lossAmount,
-        wouldKnockOut: wouldKnockOut(hero, lossAmount),
-        legalOptions,
-      });
-      if (answer.value === 'shield') {
-        hero.items.shieldUses = (hero.items.shieldUses - 1) as 0 | 1 | 2;
-        shielded.add(hero.kind);
+  let creatureDead: boolean;
+  let roundProgress: RoundProgress;
+  if (loop.creature.health.unit === 'lives') {
+    // The round as played, before the card changes anyone (spec §10.2); R5b–R8 are skipped.
+    roundProgress = roundProgressOf(loop);
+    creatureDead = yield* resolveCard(loop, diff);
+  } else {
+    // R5b — the shield, reactive, once the loss is known (GAME_RULES.md §7.1)
+    const shielded = new Set<HeroKind>();
+    if (diff < 0) {
+      const lossAmount = -diff;
+      for (const hero of participating) {
+        if (hero.items.shieldUses === 0) continue;
+        const legalOptions: ShieldValue[] = ['shield', 'no-shield'];
+        const answer = yield* ask(loop, {
+          id: 'DP-SHIELD',
+          hero: hero.kind,
+          lossIfUnshielded: lossAmount,
+          wouldKnockOut: wouldKnockOut(hero, lossAmount),
+          legalOptions,
+        });
+        if (answer.value === 'shield') {
+          hero.items.shieldUses = (hero.items.shieldUses - 1) as 0 | 1 | 2;
+          shielded.add(hero.kind);
+        }
       }
     }
-  }
 
-  // The round as played, captured here and not at the end: `R6`/`R7`/`RCLOSE` below are about to
-  // spend the damage, knock heroes out and clear every modifier, and a sheet showing a finished
-  // round wants the values that *produced* that result, not the aftermath of it (spec §10.2).
-  const roundProgress = roundProgressOf(loop);
+    // The round as played, captured here and not at the end: `R6`/`R7`/`RCLOSE` below are about to
+    // spend the damage, knock heroes out and clear every modifier, and a sheet showing a finished
+    // round wants the values that *produced* that result, not the aftermath of it (spec §10.2).
+    roundProgress = roundProgressOf(loop);
 
-  // R6 — apply the loss (GAME_RULES.md §1 step 4)
-  if (diff > 0) {
-    loop.creature.health = {
-      unit: 'willpower',
-      current: (loop.creature.health as { unit: 'willpower'; current: number }).current - diff,
-    };
-  } else if (diff < 0) {
-    for (const hero of participating) {
-      if (!shielded.has(hero.kind)) applyLoss(hero, -diff);
+    // R6 — apply the loss (GAME_RULES.md §1 step 4)
+    if (diff > 0) {
+      loop.creature.health = {
+        unit: 'willpower',
+        current: (loop.creature.health as { unit: 'willpower'; current: number }).current - diff,
+      };
+    } else if (diff < 0) {
+      for (const hero of participating) {
+        if (!shielded.has(hero.kind)) applyLoss(hero, -diff);
+      }
     }
-  }
 
-  // R7 — knock-outs (GAME_RULES.md §4)
-  for (const hero of loop.heroes) {
-    if (!hero.participating) continue;
-    if (hero.currentWillpower === 0) {
-      hero.participating = false;
-      hero.strength = Math.max(1, hero.strength - 1);
-      hero.currentWillpower = 3;
-    }
+    knockOutZeroedHeroes(loop.heroes); // R7
+    // R8 — creature death check
+    creatureDead = loop.creature.health.unit === 'willpower' && loop.creature.health.current <= 0;
   }
-
-  // R8 — creature death check
-  const creatureDead =
-    loop.creature.health.unit === 'willpower' && loop.creature.health.current <= 0;
 
   // RCLOSE — clear every temporary modifier
   for (const hero of loop.heroes) {
@@ -924,10 +1020,6 @@ function resumeRound(state: BattleState): {
   if (state.outcome !== null) {
     throw new Error('battle: step called on a battle that has already ended');
   }
-  if (state.creature.health.unit !== 'willpower') {
-    throw new Error('battle: only willpower creatures are supported until ticket 21 (the dragon)');
-  }
-
   const loop: RoundLoopState = {
     heroes: state.heroes.map(cloneHero),
     creature: cloneCreature(state.creature),
@@ -1134,6 +1226,13 @@ const KNOWN_TOP_LEVEL_FIELDS = new Set<keyof BattleState>([
   'roundDieOverrides',
 ]);
 
+/** A `'lives'` creature's remaining lives are its stack (spec §4.3), so a stale `current` beside
+ *  it is dropped without a warning — it was never a field. */
+function readHealth(raw: unknown): HealthState {
+  const record = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
+  return record.unit === 'lives' ? { unit: 'lives' } : (raw as HealthState);
+}
+
 /**
  * Loads a raw persisted value into a `BattleState`, never failing. Minor version differences are
  * restored silently; a lower or equal major version has unknown fields dropped (named in a
@@ -1186,6 +1285,7 @@ export function loadBattleState(raw: unknown): LoadResult {
         : { thorald: false, dwarves: false },
     creature: {
       ...(creatureRecord as unknown as CreatureState),
+      health: readHealth(creatureRecord.health),
       dragonCards: dragonCards as CardId[],
     },
     setup:

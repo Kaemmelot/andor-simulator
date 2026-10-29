@@ -90,11 +90,16 @@ export function simulateOneFight(template: BattleState, index: number, seed: num
   // the decision log carries no `hero` field (spec §5.8), so the only reliable signal is watching
   // the decision points as they are answered.
   const leftVoluntarily = new Set<HeroKind>();
+  // An item leaves the battle permanently only through a card's item branch (spec §8.1.4, §9.6).
+  let itemLost = false;
 
   const answerer = (point: DecisionPoint, roundStart: BattleState): Answer => {
     const answer = policy(point, roundStart);
     if (point.id === 'DP-RETREAT' && answer.value === 'leave') leftVoluntarily.add(point.hero);
     if (point.id === 'DP-OVERTIME' && answer.value === 'withdraw') leftVoluntarily.add(point.hero);
+    if (answer.id === 'DP-CARD' && answer.value.kind === 'effect') {
+      itemLost ||= (answer.value.allocation ?? []).some((entry) => entry.item !== undefined);
+    }
     return answer;
   };
 
@@ -115,8 +120,7 @@ export function simulateOneFight(template: BattleState, index: number, seed: num
       knockedOut: !hero.participating && !leftVoluntarily.has(hero.kind),
       willpowerLeft: effectiveWillpower(hero),
     })),
-    // Dragon fights are out of scope until ticket 21; `step` already rejects `'lives'` creatures.
-    itemLost: false,
+    itemLost,
   };
 }
 

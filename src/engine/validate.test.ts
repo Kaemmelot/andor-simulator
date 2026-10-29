@@ -175,11 +175,19 @@ describe('warnings', () => {
     expect(hasBlockingError(issues)).toBe(true);
   });
 
-  it('blocks a dragon until the engine can fight one (ticket 21)', () => {
-    const creature = makeCreature({ health: { unit: 'lives' }, strength: 30 });
-    const issues = validate(makeState({ creature }));
-    expect(codes(issues)).toContain('dragon-not-supported-yet');
-    expect(hasBlockingError(issues)).toBe(true);
+  it('lets a dragon with a stack through, and blocks one with no cards or an unknown one', () => {
+    const dragon = { health: { unit: 'lives' as const }, strength: 30 };
+    const stacked = validate(
+      makeState({ creature: makeCreature({ ...dragon, dragonCards: ['card1', 'card2'] }) }),
+    );
+    expect(hasBlockingError(stacked)).toBe(false);
+    const empty = validate(makeState({ creature: makeCreature(dragon) }));
+    expect(codes(empty)).toContain('creature-already-defeated');
+    const unknown = validate(
+      makeState({ creature: makeCreature({ ...dragon, dragonCards: ['card9' as 'card1'] }) }),
+    );
+    expect(codes(unknown)).toContain('unknown-dragon-card');
+    expect(hasBlockingError(unknown)).toBe(true);
   });
 
   it('warns once per duplicate card in a dragon stack, tolerating it', () => {
@@ -192,7 +200,6 @@ describe('warnings', () => {
     expect(codes(issues).filter((code) => code === 'duplicate-dragon-card')).toHaveLength(1);
     const issue = issues.find((candidate) => candidate.code === 'duplicate-dragon-card');
     expect(issue?.params).toEqual({ cardId: 'card1' });
-    // Only a warning — the dragon itself is what blocks, until ticket 21.
     expect(issue?.severity).toBe('warning');
   });
 

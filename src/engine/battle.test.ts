@@ -115,11 +115,6 @@ describe('a round-0 configuration', () => {
     expect(result.at.round).toBe(1);
   });
 
-  it('rejects a `lives` (dragon) creature — out of scope until ticket 21', () => {
-    const state = makeState({ creature: makeCreature({ health: { unit: 'lives' } }) });
-    expect(() => step(state)).toThrow(/dragon/);
-  });
-
   it('rejects being stepped again once it has an outcome', () => {
     const finished = runToOutcome(
       makeState({ heroes: [makeHero('warrior', { hours: 0, overtime: 0 })] }),
@@ -675,6 +670,8 @@ describe('the round as played (spec §10.2, §10.8)', () => {
         return { id: 'DP-HERB', value: { decision: 'none' }, ...human };
       case 'DP-SHIELD':
         return { id: 'DP-SHIELD', value: 'no-shield', ...human };
+      case 'DP-CARD':
+        throw new Error('no dragon in this test');
     }
   }
 

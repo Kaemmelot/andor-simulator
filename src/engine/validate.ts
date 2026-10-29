@@ -16,7 +16,7 @@
 // ally is a boolean, so the token that does not exist stays structurally unrepresentable (§4.5).
 
 import { type BattleState, type CreatureState, type HeroState } from './battle';
-import { HERO_BOARDS, type HeroKind } from './domain';
+import { DRAGON_CARDS, HERO_BOARDS, type HeroKind } from './domain';
 import { willpowerBand } from './dice';
 
 export type IssueSeverity = 'error' | 'warning';
@@ -47,7 +47,7 @@ export type IssueCode =
   | 'no-participating-hero'
   | 'creature-already-defeated'
   | 'creature-willpower-has-no-dice-row'
-  | 'dragon-not-supported-yet'
+  | 'unknown-dragon-card'
   // Warnings
   | 'hero-strength-out-of-range'
   | 'hero-willpower-out-of-range'
@@ -142,13 +142,13 @@ function creatureIssues(creature: CreatureState, round: number): Issue[] {
         target: { kind: 'creature', field: 'health' },
       });
     }
-  } else {
-    // `step` refuses a `'lives'` creature until ticket 21 brings the dragon's cards in.
+  } else if (round === 0 && creature.dragonCards.length === 0) {
+    // A dragon's remaining lives *are* its stack (spec §9.2): no cards is a dragon already dead.
     issues.push({
       severity: 'error',
-      code: 'dragon-not-supported-yet',
-      params: {},
-      target: { kind: 'creature', field: 'health' },
+      code: 'creature-already-defeated',
+      params: { current: 0 },
+      target: { kind: 'creature', field: 'dragonCards' },
     });
   }
 
@@ -156,6 +156,15 @@ function creatureIssues(creature: CreatureState, round: number): Issue[] {
   // from a build whose card set differed still loads and still plays.
   const seen = new Set<string>();
   for (const cardId of creature.dragonCards) {
+    // A card this build has no row for would make `step` throw mid-fight, so it blocks Run.
+    if (!DRAGON_CARDS.some((card) => card.id === cardId)) {
+      issues.push({
+        severity: 'error',
+        code: 'unknown-dragon-card',
+        params: { cardId },
+        target: { kind: 'creature', field: 'dragonCards' },
+      });
+    }
     if (seen.has(cardId)) {
       issues.push({
         severity: 'warning',

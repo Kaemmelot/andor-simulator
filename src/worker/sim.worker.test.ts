@@ -67,6 +67,26 @@ function makeTemplate(overrides: Partial<BattleState> = {}): BattleState {
 // simulateOneFight — pure, no postMessage (spec §11.5)
 // ---------------------------------------------------------------------------
 
+describe('simulateOneFight on a dragon', () => {
+  it('plays to an outcome and records whether an item left the battle', () => {
+    const template = makeTemplate({
+      creature: makeCreature({
+        health: { unit: 'lives' },
+        strength: 30,
+        dice: { die: 'black', counts: [3, 3, 3] },
+        dragonCards: ['card1', 'card2', 'card3', 'card4', 'card5'],
+      }),
+    });
+    const fights = Array.from({ length: 30 }, (_, i) => simulateOneFight(template, i, i + 1));
+    for (const fight of fights) {
+      expect(['creature-defeated', 'heroes-defeated', 'withdrawal', 'aborted']).toContain(
+        fight.outcome,
+      );
+      expect(typeof fight.itemLost).toBe('boolean');
+    }
+  });
+});
+
 describe('simulateOneFight', () => {
   it('never mutates the template it is handed', () => {
     const template = makeTemplate();
@@ -339,8 +359,15 @@ describe('the worker message boundary', () => {
   });
 
   it('reports the fight index and derived seed when a fight throws', async () => {
-    // A 'lives' creature is unsupported until the dragon (ticket 21) and `step` throws for it.
-    const template = makeTemplate({ creature: makeCreature({ health: { unit: 'lives' } }) });
+    // A card this build has no row for: `step` throws on it mid-fight.
+    const template = makeTemplate({
+      creature: makeCreature({
+        health: { unit: 'lives' },
+        dragonCards: ['card9' as 'card1'],
+        dragonCardsPinned: true,
+        dice: { die: 'black', counts: [3, 3, 3] },
+      }),
+    });
     send({
       type: 'run',
       runId: 1,
