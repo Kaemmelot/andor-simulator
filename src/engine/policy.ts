@@ -21,6 +21,7 @@ import {
   type RoundProgressHero,
   type RunestoneValue,
   effectiveCreatureWillpower,
+  wouldKnockOut,
 } from './battle';
 import { HERO_BOARDS, type Die, type HeroKind, heroDiceTable } from './domain';
 import { diceCountForWillpower, oppositeFace } from './dice';
@@ -150,12 +151,7 @@ export function project(
  * loss — the willpower buffer first, then the persistent pool.
  */
 function knocksSomeoneOut(heroes: readonly RoundProgressHero[], shortfall: number): boolean {
-  if (shortfall <= 0) return false;
-  return heroes.some((hero) => {
-    const bufferAbsorbs = Math.max(0, hero.wpModifier);
-    const remaining = Math.max(0, shortfall - bufferAbsorbs);
-    return hero.currentWillpower - remaining <= 0;
-  });
+  return shortfall > 0 && heroes.some((hero) => wouldKnockOut(hero, shortfall));
 }
 
 function withHero(

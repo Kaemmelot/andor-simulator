@@ -7,6 +7,7 @@ import {
   type HeroState,
   type RoundProgress,
   type RoundProgressHero,
+  type StepResult,
   step,
 } from '../engine';
 import { createAppState, createDefaultBattleState } from '../state';
@@ -25,7 +26,9 @@ import {
   isBlocking,
   legalDieValues,
   peekCurrentDecision,
+  pumpRound,
   rewindIndexForRow,
+  rowIsResolved,
   sheetMemoryFromAnswers,
   withDieOverride,
 } from './round-sheet';
@@ -412,6 +415,45 @@ describe('findAnswerIndex', () => {
     expect(
       findAnswerIndex(result.state, (p) => p.id === 'DP-WIZARD-FLIP' && p.ownerHero === 'warrior'),
     ).toBe(secondFlipIndex);
+  });
+});
+
+describe('pumpRound', () => {
+  /** A `step` that drives the real engine and records which decisions it was asked to answer. */
+  function recordingStep(start: BattleState) {
+    let state = start;
+    const answered: Answer['id'][] = [];
+    const results: StepResult[] = [];
+    const stepFn = (answer: Answer): StepResult => {
+      answered.push(answer.id);
+      const result = step(state, answer);
+      state = result.state;
+      results.push(result);
+      return result;
+    };
+    return { stepFn, answered, results };
+  }
+
+  it("walks every hero's R1 on defaults and stops once the first hero's dice have landed", () => {
+    const start = makeState([makeHero('warrior'), makeHero('wizard')]);
+    const { stepFn, answered, results } = recordingStep(start);
+
+    const stoppedAt = pumpRound(start, stepFn, (rows) =>
+      rowIsResolved(rows.find((row) => row.hero === 'warrior')),
+    );
+
+    expect(answered.slice(0, 2)).toEqual(['DP-RETREAT', 'DP-RETREAT']);
+    expect(stoppedAt?.heroes.find((h) => h.hero === 'warrior')?.dieValue).not.toBeNull();
+    expect(stoppedAt?.heroes.find((h) => h.hero === 'wizard')?.dieValue).toBeNull();
+    expect(results.at(-1)?.kind).toBe('awaiting');
+  });
+
+  it('returns null once the round commits', () => {
+    const start = makeState([makeHero('warrior'), makeHero('wizard')]);
+    const { stepFn, results } = recordingStep(start);
+
+    expect(pumpRound(start, stepFn, () => false)).toBeNull();
+    expect(results.at(-1)?.kind).not.toBe('awaiting');
   });
 });
 

@@ -1,14 +1,7 @@
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity';
   import { DEFAULT_TEXT_SIZE_PX, TEXT_SIZE_LADDER } from './config';
-  import type {
-    CreaturePreset,
-    CreatureState,
-    Difficulty,
-    HeroKind,
-    HeroState,
-    PolicySettings,
-  } from './engine';
+  import type { CreatureState, Difficulty, HeroKind, HeroState, PolicySettings } from './engine';
   import { reseed } from './engine';
   import { m } from './i18n';
   import { type AppState, type BattleMode, type Settings, createAppState } from './state';
@@ -23,50 +16,14 @@
   import HeroPanel from './ui/HeroPanel.svelte';
   import HeroRoster from './ui/HeroRoster.svelte';
   import { reorderHeroesByKind } from './ui/hero-order';
+  import { applyHarnessParams, markHarnessReadiness, readHarnessParams } from './ui/harness';
   import RoundSheet from './ui/RoundSheet.svelte';
   import RunRail from './ui/RunRail.svelte';
   import SelectorRow from './ui/SelectorRow.svelte';
   import SettingsPanel from './ui/SettingsPanel.svelte';
 
-  // `theme`/`size` URL params (ticket 11, spec §13.9): the render harness's own contrast pass
-  // still drives every combination this way, on top of the real Settings-card switch ticket 14
-  // adds — a param present in the URL always wins, which is what lets the harness force a
-  // combination regardless of whatever the user's own settings say.
-  const params = new URLSearchParams(window.location.search);
-  const requestedTheme = params.get('theme');
-  const requestedSize = Number(params.get('size'));
-  // `panel=hero:warrior` / `panel=creature` … — the harness's only way to screenshot an *open*
-  // panel, since the app starts with all of them closed and the harness cannot click. Read once,
-  // as the initial value of `openPanel` below, so it is a starting point and not a lock.
-  const requestedPanel = params.get('panel');
-  // `run=2000` — likewise the harness's only way to photograph the rail with numbers in it. The
-  // whole of §8.6's three tiers (the win chance, the outcome bars, the per-hero table, the
-  // histogram) exists only after a run has finished, so without this the app's single most
-  // important surface is the one surface never measured. A count, not a flag: the harness wants a
-  // few thousand fights that finish immediately, not the 10 000 a user would ask for.
-  const requestedRun = Number(params.get('run'));
-  // `sheet=2` — the round sheet's own version of `run=` and `panel=`: switch to `play`, show the
-  // `Next step` view, and press `Next` that many times. Everything spec §10 describes (a resolved
-  // row, the committed foot, the head's hours line, the creature's own value on a round that has
-  // closed) exists only after the sheet has been stepped, and the harness cannot click.
-  // `creature=troll` — the default Gor dies in round 1, which is the one round the harness steps,
-  // so `Apply` (a round that ended without the *fight* ending) is otherwise unphotographable. Any
-  // willpower preset by name; the dragon is ticket 21's and the engine refuses it.
-  const requestedCreature = params.get('creature');
-  // `creatureHealth=60` — no willpower preset survives a well-rolled four-hero round, and a fight
-  // that ends has an outcome block (ticket 17) where `Apply` would be, so the one control that
-  // means "this round is over, the fight is not" needs a creature that outlasts a round.
-  const requestedCreatureHealth = Number(params.get('creatureHealth'));
-  // `sheetHead=open` — the head is a one-line summary until tapped (spec §10.6), so its hours line
-  // and per-hero modifiers never reach a screenshot without this.
-  const sheetHeadOpen = params.get('sheetHead') === 'open';
-  const rawSheetSteps = Number(params.get('sheet'));
-  const requestedSheetSteps =
-    Number.isFinite(rawSheetSteps) && rawSheetSteps > 0 ? rawSheetSteps : 0;
-  // `storage=memory` — the harness declining IndexedDB up front instead of booting through the 3 s
-  // timeout that a headless Chromium always spends anyway. Deterministic and immediate, which is
-  // what a screenshot pipeline needs; the fallback itself still ships and is unit-tested.
-  const inMemoryStorage = params.get('storage') === 'memory';
+  // The render harness's URL parameters (spec §13.9); all unset in the real app.
+  const harness = readHarnessParams(window.location.search);
 
   /**
    * The app's real frame (spec §13.1): two selector rows and exactly one open panel, the rail, and
@@ -86,7 +43,7 @@
   ];
 
   let appState = $state<AppState | null>(null);
-  let openPanel = $state<PanelId | null>(PANEL_IDS.find((id) => id === requestedPanel) ?? null);
+  let openPanel = $state<PanelId | null>(PANEL_IDS.find((id) => id === harness.panel) ?? null);
 
   // The rail's `[ Game values | Next step ]` switch (spec §10.2, §10.5's own ASCII, ticket 15):
   // exclusive views, local to this component rather than persisted — it is "which half of the
@@ -97,7 +54,7 @@
 
   $effect(() => {
     let cancelled = false;
-    createAppState({ inMemoryStorage }).then((created) => {
+    createAppState({ inMemoryStorage: harness.inMemoryStorage }).then((created) => {
       if (cancelled) created.destroy();
       else appState = created;
     });
@@ -278,8 +235,8 @@
   // Reactive, so `system` follows the OS switching theme while the app is open.
   const prefersDark = new MediaQuery('(prefers-color-scheme: dark)');
   const themeDataAttr = $derived.by(() => {
-    if (requestedTheme === 'leather') return 'leather';
-    if (requestedTheme === 'parchment') return '';
+    if (harness.theme === 'leather') return 'leather';
+    if (harness.theme === 'parchment') return '';
     const theme = appState?.settings.theme ?? 'system';
     if (theme === 'dark') return 'leather';
     if (theme === 'light') return '';
@@ -287,8 +244,8 @@
   });
 
   const textSizePx = $derived(
-    (TEXT_SIZE_LADDER as readonly number[]).includes(requestedSize)
-      ? requestedSize
+    (TEXT_SIZE_LADDER as readonly number[]).includes(harness.size)
+      ? harness.size
       : (appState?.settings.textSizePx ?? DEFAULT_TEXT_SIZE_PX),
   );
 
@@ -297,66 +254,14 @@
     document.documentElement.style.setProperty('--app-text-size', `${textSizePx}px`);
   });
 
-  // The render harness's readiness signal (spec §13.9): `createAppState` is async, so "the page
-  // loaded" and "the app rendered" are different moments, and every harness invocation that
-  // guessed at the gap between them measured the loading paragraph instead of the app. This is
-  // the event they wait on. Set from an effect rather than at module scope so it means *the
-  // config surface is on screen*, which is what the harness is there to photograph.
-  $effect(() => {
-    if (appState !== null) document.documentElement.dataset.appReady = 'true';
-  });
-
-  // `run=`'s half of the same contract. The run is asynchronous twice over — a worker computes it
-  // and streams partial aggregates back — so "the app is up" says nothing about whether the rail
-  // has numbers in it yet. `data-run-complete` is set only once a run has actually finished *and*
-  // produced an aggregate, and the harness refuses to score a `run=` combo without it: a rail
-  // screenshotted mid-run, or after a run that silently never started, must fail rather than
-  // quietly photograph an empty column.
-  let runStarted = false;
-  $effect(() => {
-    const state = appState;
-    if (state === null || runStarted || !Number.isFinite(requestedRun) || requestedRun <= 0) return;
-    runStarted = true;
-    state.setSetting('manualFightCount', requestedRun);
-    state.runManual();
-  });
-
-  let sheetOpened = false;
-  $effect(() => {
-    const state = appState;
-    if (state === null || sheetOpened || requestedSheetSteps === 0) return;
-    sheetOpened = true;
-    if (requestedCreature !== null && requestedCreature !== 'dragon') {
-      const preset = requestedCreature as CreaturePreset;
-      state.editConfig((config) => ({
-        ...config,
-        creature: applyCreaturePreset(
-          config.creature,
-          preset,
-          config.setup.difficulty,
-          effectivePlayerCount(config.heroes, config.setup.playerCountOverride),
-        ),
-      }));
-    }
-    if (Number.isFinite(requestedCreatureHealth) && requestedCreatureHealth > 0) {
-      state.editConfig((config) => ({
-        ...config,
-        creature: {
-          ...config.creature,
-          health: { unit: 'willpower', current: requestedCreatureHealth },
-        },
-      }));
-    }
-    state.setMode('play');
-    showRoundSheet = true;
-  });
-
+  let harnessApplied = false;
   $effect(() => {
     const state = appState;
     if (state === null) return;
-    if (state.run.kind === 'done' && state.aggregate !== null) {
-      document.documentElement.dataset.runComplete = 'true';
-    }
+    markHarnessReadiness(state);
+    if (harnessApplied) return;
+    harnessApplied = true;
+    if (applyHarnessParams(state, harness)) showRoundSheet = true;
   });
 </script>
 
@@ -442,8 +347,8 @@
 
       {#if state.mode === 'play' && showRoundSheet}
         <RoundSheet
-          initialSteps={requestedSheetSteps}
-          initialHeadExpanded={sheetHeadOpen}
+          initialSteps={harness.sheetSteps}
+          initialHeadExpanded={harness.sheetHeadOpen}
           battleState={state.battleState}
           snapshots={state.snapshots}
           marginalNotes={state.marginalNotes}

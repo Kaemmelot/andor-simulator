@@ -5,6 +5,7 @@ import {
   formatNumber,
   formatPercent,
   formatPercentEstimate,
+  formatSigned,
   fullHistogram,
 } from './format';
 
@@ -67,5 +68,13 @@ describe('fullHistogram', () => {
     expect(full).toHaveLength(20);
     expect(full[0]).toEqual({ label: '1', count: 0 });
     expect(full[19]).toEqual({ label: '20', count: 19 });
+  });
+});
+
+describe('formatSigned', () => {
+  it('prints a sign on every value, zero included', () => {
+    expect(formatSigned(2)).toBe('+2');
+    expect(formatSigned(0)).toBe('+0');
+    expect(formatSigned(-1)).toBe('-1');
   });
 });

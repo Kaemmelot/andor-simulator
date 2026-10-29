@@ -253,6 +253,27 @@ describe('within-round replay', () => {
     expect(() => step(first.state, illegal)).toThrow(/not a legal answer/);
   });
 
+  it('compares object-valued answers by their fields: an unknown herb token is illegal', () => {
+    const herbs = [{ bonus: 3 as const, locked: false }];
+    const warrior = makeHero('warrior', {
+      items: { helm: false, runeStones: false, brewPortions: 0, shieldUses: 0, herbs },
+    });
+    const human = { answerer: 'human' as const, rationale: { kind: 'human' as const } };
+    let result = step(makeState({ heroes: [warrior] }));
+    if (result.kind !== 'awaiting') throw new Error('expected DP-RETREAT');
+    result = step(result.state, { id: 'DP-RETREAT', value: 'stay', ...human });
+    if (result.kind !== 'awaiting' || result.at.id !== 'DP-HERB') {
+      throw new Error('expected DP-HERB after the warrior rolled');
+    }
+    const herbState = result.state;
+    expect(() =>
+      step(herbState, { id: 'DP-HERB', value: { decision: 'use', tokenIndex: 1 }, ...human }),
+    ).toThrow(/not a legal answer/);
+    expect(() =>
+      step(herbState, { id: 'DP-HERB', value: { decision: 'use', tokenIndex: 0 }, ...human }),
+    ).not.toThrow();
+  });
+
   it('keeps the round-start heroes/creature fixed while roundAnswers grows, never mutating them', () => {
     // The archer rolls one die at a time and yields DP-ARCHER-STOP before every die but the last;
     // always answering 'continue' forces every one of those decisions to fire, guaranteeing

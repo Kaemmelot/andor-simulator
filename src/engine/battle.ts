@@ -417,42 +417,27 @@ export function effectiveCreatureWillpower(creature: CreatureState): number {
   return creature.health.current + creature.wpModifier;
 }
 
-function sameValue(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+/** Every option is a string or a flat object (`WizardFlipValue`, `HerbValue`), so a shallow field
+ *  compare is exact — and cheap enough for the worker, which checks every decision of every fight. */
+function isLegalValue(legalOptions: readonly unknown[], value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return legalOptions.includes(value);
+  const entries = Object.entries(value);
+  return legalOptions.some(
+    (option) =>
+      typeof option === 'object' &&
+      option !== null &&
+      Object.keys(option).length === entries.length &&
+      entries.every(([key, field]) => (option as Record<string, unknown>)[key] === field),
+  );
 }
 
-function isLegalValue<T>(legalOptions: T[], value: T): boolean {
-  return legalOptions.some((option) => sameValue(option, value));
-}
-
-function expectId<Id extends DecisionPointId>(
-  answer: Answer,
-  id: Id,
-): asserts answer is Extract<Answer, { id: Id }> {
-  if (answer.id !== id) {
-    throw new Error(`battle: expected an answer to ${id}, got ${answer.id}`);
-  }
-}
-
-function expectLegal<T>(legalOptions: T[], value: T, id: DecisionPointId): void {
-  if (!isLegalValue(legalOptions, value)) {
-    throw new Error(`battle: ${JSON.stringify(value)} is not a legal answer to ${id}`);
-  }
-}
-
-function makeLogEntry<T>(
-  round: number,
-  answer: { id: DecisionPointId; value: T; answerer: Answerer; rationale: Rationale },
-  legalOptions: T[],
-): LogEntry {
-  return {
-    round,
-    id: answer.id,
-    answerer: answer.answerer,
-    answer: answer.value as Answer['value'],
-    options: legalOptions as Answer['value'][],
-    rationale: answer.rationale,
-  };
+/** Whether `loss` takes this hero to 0 — the willpower buffer absorbs first, the way `R6` applies a
+ *  loss. Shared by the engine's `DP-SHIELD` and the auto-policy's knock-out carve-out. */
+export function wouldKnockOut(
+  hero: { currentWillpower: number; wpModifier: number },
+  loss: number,
+): boolean {
+  return hero.currentWillpower - Math.max(0, loss - Math.max(0, hero.wpModifier)) <= 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -508,6 +493,33 @@ function drawDie(loop: RoundLoopState, die: Die): number {
   return override !== null ? override.value : face;
 }
 
+/**
+ * Asks one decision point and hands back its answer — checked against the point's id and legal
+ * options, and logged. Every decision in the round loop goes through here.
+ */
+function* ask<P extends DecisionPoint>(
+  loop: RoundLoopState,
+  point: P,
+): Generator<DecisionPoint, Extract<Answer, { id: P['id'] }>, Answer> {
+  const answer = yield point;
+  if (answer.id !== point.id) {
+    throw new Error(`battle: expected an answer to ${point.id}, got ${answer.id}`);
+  }
+  const options: readonly unknown[] = point.legalOptions;
+  if (!isLegalValue(options, answer.value)) {
+    throw new Error(`battle: ${JSON.stringify(answer.value)} is not a legal answer to ${point.id}`);
+  }
+  loop.log.push({
+    round: loop.round,
+    id: answer.id,
+    answerer: answer.answerer,
+    answer: answer.value,
+    options: point.legalOptions as Answer['value'][],
+    rationale: answer.rationale,
+  });
+  return answer as Extract<Answer, { id: P['id'] }>;
+}
+
 function helmActiveFor(hero: HeroState): boolean {
   return hero.items.helm && HERO_BOARDS[hero.kind].helmEffective;
 }
@@ -555,7 +567,7 @@ function* offerWizardFlip(
     { decision: 'decline' },
     ...keptFaces.map((_, dieIndex) => ({ decision: 'flip' as const, dieIndex })),
   ];
-  const answer = yield {
+  const answer = yield* ask(loop, {
     id: 'DP-WIZARD-FLIP',
     round: loop.round,
     hero: wizard.kind,
@@ -566,10 +578,7 @@ function* offerWizardFlip(
     helmActive: helmActiveFor(ownerHero),
     roundProgress: roundProgressOf(loop),
     legalOptions,
-  };
-  expectId(answer, 'DP-WIZARD-FLIP');
-  expectLegal(legalOptions, answer.value, 'DP-WIZARD-FLIP');
-  loop.log.push(makeLogEntry(loop.round, answer, legalOptions));
+  });
 
   if (answer.value.decision === 'flip') {
     const face = keptFaces[answer.value.dieIndex];
@@ -590,7 +599,7 @@ function* rollHeroRow(
   let useBlackDie = false;
   if (hero.items.runeStones) {
     const legalOptions: RunestoneValue[] = ['own-dice', 'black-die'];
-    const answer = yield {
+    const answer = yield* ask(loop, {
       id: 'DP-RUNESTONE',
       round: loop.round,
       hero: hero.kind,
@@ -598,10 +607,7 @@ function* rollHeroRow(
       helmActive: helmActiveFor(hero),
       roundProgress: roundProgressOf(loop),
       legalOptions,
-    };
-    expectId(answer, 'DP-RUNESTONE');
-    expectLegal(legalOptions, answer.value, 'DP-RUNESTONE');
-    loop.log.push(makeLogEntry(loop.round, answer, legalOptions));
+    });
     useBlackDie = answer.value === 'black-die';
   }
 
@@ -618,7 +624,7 @@ function* rollHeroRow(
     let keep = true;
     if (board.rollsOneAtATime && diceRemaining > 0) {
       const legalOptions: ArcherStopValue[] = ['stop', 'continue'];
-      const answer = yield {
+      const answer = yield* ask(loop, {
         id: 'DP-ARCHER-STOP',
         round: loop.round,
         hero: hero.kind,
@@ -627,10 +633,7 @@ function* rollHeroRow(
         diceRemaining,
         roundProgress: roundProgressOf(loop),
         legalOptions,
-      };
-      expectId(answer, 'DP-ARCHER-STOP');
-      expectLegal(legalOptions, answer.value, 'DP-ARCHER-STOP');
-      loop.log.push(makeLogEntry(loop.round, answer, legalOptions));
+      });
       keep = answer.value === 'stop';
     }
 
@@ -657,7 +660,7 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
     const forced = effWp <= 0;
     const overtimeCost = hero.hours > 0 ? 0 : 2;
     const retreatOptions: RetreatValue[] = forced ? ['leave'] : ['stay', 'leave'];
-    const retreatAnswer = yield {
+    const retreatAnswer = yield* ask(loop, {
       id: 'DP-RETREAT',
       round,
       hero: hero.kind,
@@ -665,10 +668,7 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
       overtimeCost,
       roundProgress: roundProgressOf(loop),
       legalOptions: retreatOptions,
-    };
-    expectId(retreatAnswer, 'DP-RETREAT');
-    expectLegal(retreatOptions, retreatAnswer.value, 'DP-RETREAT');
-    loop.log.push(makeLogEntry(round, retreatAnswer, retreatOptions));
+    });
 
     if (retreatAnswer.value === 'leave') {
       hero.participating = false;
@@ -680,7 +680,7 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
     } else {
       const canPay = hero.overtime > 0 && effWp > 2;
       const overtimeOptions: OvertimeValue[] = canPay ? ['pay', 'withdraw'] : ['withdraw'];
-      const overtimeAnswer = yield {
+      const overtimeAnswer = yield* ask(loop, {
         id: 'DP-OVERTIME',
         round,
         hero: hero.kind,
@@ -689,10 +689,7 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
         willpowerAfterCost: effWp - 2,
         roundProgress: roundProgressOf(loop),
         legalOptions: overtimeOptions,
-      };
-      expectId(overtimeAnswer, 'DP-OVERTIME');
-      expectLegal(overtimeOptions, overtimeAnswer.value, 'DP-OVERTIME');
-      loop.log.push(makeLogEntry(round, overtimeAnswer, overtimeOptions));
+      });
 
       if (overtimeAnswer.value === 'withdraw') {
         hero.participating = false;
@@ -741,7 +738,7 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
       const doubledValue = brewDoubledValue(faces);
       const highest = Math.max(...faces);
       const legalOptions: BrewValue[] = ['drink', 'decline'];
-      const answer = yield {
+      const answer = yield* ask(loop, {
         id: 'DP-BREW',
         round,
         hero: hero.kind,
@@ -750,10 +747,7 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
         doubledValue,
         roundProgress: roundProgressOf(loop),
         legalOptions,
-      };
-      expectId(answer, 'DP-BREW');
-      expectLegal(legalOptions, answer.value, 'DP-BREW');
-      loop.log.push(makeLogEntry(round, answer, legalOptions));
+      });
       if (answer.value === 'drink') {
         dieValue = doubledValue;
         hero.items.brewPortions = (hero.items.brewPortions - 1) as 0 | 1 | 2;
@@ -773,17 +767,14 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
           tokenIndex: token.tokenIndex,
         })),
       ];
-      const answer = yield {
+      const answer = yield* ask(loop, {
         id: 'DP-HERB',
         round,
         hero: hero.kind,
         availableTokens,
         roundProgress: roundProgressOf(loop),
         legalOptions,
-      };
-      expectId(answer, 'DP-HERB');
-      expectLegal(legalOptions, answer.value, 'DP-HERB');
-      loop.log.push(makeLogEntry(round, answer, legalOptions));
+      });
       if (answer.value.decision === 'use') {
         const token = hero.items.herbs[answer.value.tokenIndex];
         if (token === undefined) throw new Error('battle: herb token index out of range');
@@ -821,22 +812,16 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
     const lossAmount = -diff;
     for (const hero of participating) {
       if (hero.items.shieldUses === 0) continue;
-      const bufferAbsorbs = Math.max(0, hero.wpModifier);
-      const remaining = Math.max(0, lossAmount - bufferAbsorbs);
-      const wouldKnockOut = hero.currentWillpower - remaining <= 0;
       const legalOptions: ShieldValue[] = ['shield', 'no-shield'];
-      const answer = yield {
+      const answer = yield* ask(loop, {
         id: 'DP-SHIELD',
         round,
         hero: hero.kind,
         lossIfUnshielded: lossAmount,
-        wouldKnockOut,
+        wouldKnockOut: wouldKnockOut(hero, lossAmount),
         roundProgress: roundProgressOf(loop),
         legalOptions,
-      };
-      expectId(answer, 'DP-SHIELD');
-      expectLegal(legalOptions, answer.value, 'DP-SHIELD');
-      loop.log.push(makeLogEntry(round, answer, legalOptions));
+      });
       if (answer.value === 'shield') {
         hero.items.shieldUses = (hero.items.shieldUses - 1) as 0 | 1 | 2;
         shielded.add(hero.kind);
@@ -991,10 +976,7 @@ function commitRound(state: BattleState, round: number, result: RoundResult): Co
     // scratch state for the round *in progress*, not its permanent record. §10.4's "stored…in the
     // log" is not `LogEntry[]` here — `LogEntry` is decision-point-shaped, and a die draw is never
     // a decision point (spec §10.4's whole point is that it draws regardless of the table). The
-    // override survives the round boundary as `DieOverride`/`natural` on `RoundProgress`
-    // (`round-sheet.ts`'s `dieTrainReveal`), which the frozen round sheet already reads from; a
-    // *permanent* history entry for it belongs to ticket 17 (log/outcome rendering), which decides
-    // how a committed round's marginal lines are represented at all.
+    // override survives on the round's start snapshot, which the log replays it from.
     roundDieOverrides: [],
     log: [...state.log, ...result.log],
     outcome: result.outcome,

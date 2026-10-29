@@ -5,16 +5,15 @@
     type Answer,
     type BattleState,
     type DecisionPoint,
-    type HerbValue,
     type HeroKind,
     type HeroState,
     type RoundProgress,
     type StepResult,
-    type WizardFlipValue,
   } from '../engine';
   import { heroLabel, m } from '../i18n';
   import type { MarginalNote } from '../state';
   import { HERO_EMOJI, PANEL_EMOJI } from './emoji';
+  import { formatSigned } from './format';
   import NumberField from './NumberField.svelte';
   import OutcomeBlock from './OutcomeBlock.svelte';
   import {
@@ -24,15 +23,16 @@
     committedHeroesValue,
     completedRoundNumbers,
     creatureRowValue,
-    defaultAnswerFor,
     dieTrainReveal,
-    findAnswerIndex,
     frozenRoundFrom,
     heroRowValue,
-    isBlocking,
+    lastIndexMatching,
     legalDieValues,
     peekCurrentDecision,
+    pumpRound,
     rewindIndexForRow,
+    roundDecisions,
+    rowIsResolved,
     sheetMemoryFromAnswers,
     type DieTrainDie,
     type FrozenRound,
@@ -160,6 +160,9 @@
    *  round now starting. Re-opening an applied round is step-back's job (spec §10.10, ticket 17). */
   const readOnly = $derived(frozen !== null);
   const liveMemory = $derived(sheetMemoryFromAnswers(battleState));
+  /** `answeredDecisions[i]` is the decision `roundAnswers[i]` answered — one replay per change,
+   *  shared by every row affordance. */
+  const answeredDecisions = $derived(frozen === null ? roundDecisions(battleState) : []);
   const memory = $derived(frozen?.memory ?? liveMemory);
   const roundHeroes = $derived(frozen?.heroes ?? battleState.heroes);
   const progress = $derived(frozen?.progress ?? latestProgress);
@@ -179,10 +182,8 @@
         liveMemory.withdrawnHeroes,
       ),
   );
-  const allyBonus = $derived(
-    (battleState.allies.thorald ? 4 : 0) + (battleState.allies.dwarves ? 4 : 0),
-  );
-  const committedHeroes = $derived(committedHeroesValue(rows, allyBonus));
+  // The round's own ally bonus, not today's allies: an ally added mid-fight never reaches back.
+  const committedHeroes = $derived(committedHeroesValue(rows, progress?.allyBonus ?? 0));
   const committedCreature = $derived(creatureRowValue(progress));
   const roundNumber = $derived(frozen?.round ?? battleState.round + 1);
   const participatingCount = $derived(roundHeroes.filter((h) => h.participating).length);
@@ -231,25 +232,14 @@
     };
   }
 
-  function rowsFor(point: DecisionPoint | null): RoundSheetHeroRow[] {
-    const fresh = sheetMemoryFromAnswers(battleState);
-    return buildRows(
-      battleState.heroes,
-      latestProgress,
-      point,
-      fresh.leftHeroes,
-      fresh.withdrawnHeroes,
-    );
-  }
-
-  /** Gives one answer and keeps the sheet's own two snapshots in step with it. Returns whether the
-   *  round committed — in which case it is now frozen and nothing more may be answered into it.
+  /** Gives one answer and keeps the sheet's own two snapshots in step with it. Once the result is
+   *  not `awaiting` the round has committed: it is now frozen and nothing more may be answered into it.
    *
    *  The frozen sheet is built from the values that existed *before* the commit (the round's
    *  starting roster, its answers including this one) plus `roundProgress` from the result, which
    *  the engine captures after the creature's roll and before the loss is applied. Reading any of
    *  it back off the committed `battleState` would show the aftermath instead of the round. */
-  function submit(answer: Answer, at?: number): boolean {
+  function submit(answer: Answer, at?: number): StepResult {
     const roundStartHeroes = battleState.heroes;
     const roundNumberBefore = battleState.round + 1;
     const answersAfter =
@@ -261,7 +251,7 @@
     const result = onStep(answer, at);
     if (result.kind === 'awaiting') {
       latestProgress = result.at.roundProgress;
-      return false;
+      return result;
     }
     frozen = {
       round: roundNumberBefore,
@@ -277,34 +267,14 @@
       heroes: roundStartHeroes,
     };
     latestProgress = null;
-    return true;
+    return result;
   }
 
-  /** A round has far fewer decisions than this (spec §10.7: ~15 dice a round); the bound only
-   *  exists so a `stop` predicate that never becomes true cannot hang the tab. */
-  const MAX_AUTO_ANSWERS = 500;
-
-  /** Auto-answers every non-blocking decision with `play`'s fixed default until `stop` says the
-   *  sheet has arrived, a blocking moment lands (spec §10.5: the archer's roll-again/stop), or the
-   *  round commits. `stop` is handed rows re-derived from a *fresh* `buildRows` after each answer
-   *  rather than `point.hero`, because R1 (`DP-RETREAT`/`DP-OVERTIME`) runs for every hero, in
-   *  hero order, entirely before R3 (dice) begins for anyone (`battle.ts`'s `runRound`) — so a
-   *  single `Next` from a fresh round has to walk every hero's R1 silently before the *first*
-   *  hero's dice ever land, and stopping on the pending decision's hero changing would stop one
-   *  full row short of spec §10.5's "the current hero's dice land." */
+  /** `Next`'s auto-answering (`pumpRound`), routed through `submit` so a commit freezes the sheet. */
   function pump(stop: (rows: RoundSheetHeroRow[]) => boolean): void {
-    for (let guard = 0; guard < MAX_AUTO_ANSWERS; guard += 1) {
-      if (frozen !== null) return;
-      const point = peekCurrentDecision(battleState);
-      if (point === null) return;
-      latestProgress = point.roundProgress;
-      if (isBlocking(point) || stop(rowsFor(point))) return;
-      if (submit(defaultAnswerFor(point))) return;
-    }
-  }
-
-  function rowIsResolved(row: RoundSheetHeroRow | undefined): boolean {
-    return row === undefined || (row.state !== 'current' && row.state !== 'not-started');
+    if (frozen !== null) return;
+    const stoppedAt = pumpRound(battleState, (answer) => submit(answer), stop);
+    if (stoppedAt !== null) latestProgress = stoppedAt;
   }
 
   /** Auto-answers until `hero`'s row has resolved — the step unit of spec §10.5. */
@@ -449,12 +419,10 @@
     // moment, and answering another decision out from under it would leave `revealHero` pointing
     // at a row the round has since moved past.
     if (readOnly || revealHero !== null) return;
-    const at =
-      currentDecision !== null && matches(currentDecision)
-        ? undefined
-        : (findAnswerIndex(battleState, matches) ?? undefined);
-    if (at === undefined && (currentDecision === null || !matches(currentDecision))) return;
-    if (!submit(answer, at)) pumpUntilResolved(hero);
+    const pending = currentDecision !== null && matches(currentDecision);
+    const at = pending ? undefined : lastIndexMatching(answeredDecisions, matches);
+    if (at === null) return;
+    if (submit(answer, at).kind === 'awaiting') pumpUntilResolved(hero);
     void settle(hero);
   }
 
@@ -464,89 +432,38 @@
   function findRowDecision(matches: (point: DecisionPoint) => boolean): DecisionPoint | null {
     if (readOnly) return null;
     if (currentDecision !== null && matches(currentDecision)) return currentDecision;
-    const index = findAnswerIndex(battleState, matches);
-    if (index === null) return null;
-    const truncated: BattleState = {
-      ...battleState,
-      roundAnswers: battleState.roundAnswers.slice(0, index),
-    };
-    return peekCurrentDecision(truncated);
+    const index = lastIndexMatching(answeredDecisions, matches);
+    return index === null ? null : answeredDecisions[index]!;
   }
 
   function answerArcherStop(value: 'stop' | 'continue'): void {
     if (revealHero !== null) return;
     const hero = activeRowHero(rows);
-    if (!submit({ id: 'DP-ARCHER-STOP', value, answerer: 'human', rationale: { kind: 'human' } })) {
-      pumpUntilResolved(hero);
-    }
+    const answer: Answer = { id: 'DP-ARCHER-STOP', value, ...human };
+    if (submit(answer).kind === 'awaiting') pumpUntilResolved(hero);
     void settle(hero);
   }
 
   const human = { answerer: 'human' as const, rationale: { kind: 'human' as const } };
 
-  function answerLeave(hero: HeroKind): void {
-    answerRow(hero, (p) => p.id === 'DP-RETREAT' && p.hero === hero, {
-      id: 'DP-RETREAT',
-      value: 'leave',
-      ...human,
-    });
+  /** Matches `hero`'s own decision `id` this round; the wizard's flip is matched by the row whose
+   *  dice it lands on (`ownerHero`), not by the wizard answering it. */
+  function rowDecision(id: Answer['id'], hero: HeroKind): (point: DecisionPoint) => boolean {
+    return (p) =>
+      p.id === id && (p.id === 'DP-WIZARD-FLIP' ? p.ownerHero === hero : p.hero === hero);
   }
 
-  function answerWithdraw(hero: HeroKind): void {
-    answerRow(hero, (p) => p.id === 'DP-OVERTIME' && p.hero === hero, {
-      id: 'DP-OVERTIME',
-      value: 'withdraw',
-      ...human,
-    });
+  /** A row affordance's answer — leave, withdraw, rune stone, brew, herb, shield or wizard flip. */
+  function answerFor<Id extends Exclude<Answer['id'], 'DP-ARCHER-STOP'>>(
+    hero: HeroKind,
+    id: Id,
+    value: Extract<Answer, { id: Id }>['value'],
+  ): void {
+    answerRow(hero, rowDecision(id, hero), { id, value, ...human } as Answer);
   }
 
-  function canAnswer(matches: (point: DecisionPoint) => boolean): boolean {
-    return findRowDecision(matches) !== null;
-  }
-
-  function answerRunestone(hero: HeroKind, value: 'own-dice' | 'black-die'): void {
-    answerRow(hero, (p) => p.id === 'DP-RUNESTONE' && p.hero === hero, {
-      id: 'DP-RUNESTONE',
-      value,
-      ...human,
-    });
-  }
-
-  function answerBrew(hero: HeroKind, value: 'drink' | 'decline'): void {
-    answerRow(hero, (p) => p.id === 'DP-BREW' && p.hero === hero, {
-      id: 'DP-BREW',
-      value,
-      ...human,
-    });
-  }
-
-  function answerHerb(hero: HeroKind, tokenIndex: number | null): void {
-    const value: HerbValue =
-      tokenIndex === null ? { decision: 'none' } : { decision: 'use', tokenIndex };
-    answerRow(hero, (p) => p.id === 'DP-HERB' && p.hero === hero, {
-      id: 'DP-HERB',
-      value,
-      ...human,
-    });
-  }
-
-  function answerShield(hero: HeroKind, value: 'shield' | 'no-shield'): void {
-    answerRow(hero, (p) => p.id === 'DP-SHIELD' && p.hero === hero, {
-      id: 'DP-SHIELD',
-      value,
-      ...human,
-    });
-  }
-
-  /** `dieIndex`, given, flips that landed die (spec §10.7's "tap a landed die → flip" — the
-   *  engine already offers one legal option per kept die, `battle.ts`'s `offerWizardFlip`, so the
-   *  sheet does not get to narrow that down to "the most recent one" on the operator's behalf).
-   *  Omitted, this declines. */
-  function answerWizardFlip(ownerHero: HeroKind, dieIndex?: number): void {
-    const matches = (p: DecisionPoint) => p.id === 'DP-WIZARD-FLIP' && p.ownerHero === ownerHero;
-    const value: WizardFlipValue =
-      dieIndex === undefined ? { decision: 'decline' } : { decision: 'flip', dieIndex };
-    answerRow(ownerHero, matches, { id: 'DP-WIZARD-FLIP', value, ...human });
+  function canAnswer(id: Answer['id'], hero: HeroKind): boolean {
+    return findRowDecision(rowDecision(id, hero)) !== null;
   }
 
   /** Apply ends the round (spec §10.5): the engine committed it when its last decision was
@@ -682,10 +599,8 @@
                       &middot;
                       <strong class="nums">
                         {m.round_sheet_head_modifier({
-                          willpower:
-                            mods.willpower >= 0 ? `+${mods.willpower}` : String(mods.willpower),
-                          strength:
-                            mods.strength >= 0 ? `+${mods.strength}` : String(mods.strength),
+                          willpower: formatSigned(mods.willpower),
+                          strength: formatSigned(mods.strength),
                         })}
                       </strong>
                     {/if}
@@ -694,16 +609,16 @@
                     <button
                       type="button"
                       class="selector-tab"
-                      disabled={!canAnswer((p) => p.id === 'DP-RETREAT' && p.hero === hero.kind)}
-                      onclick={() => answerLeave(hero.kind)}
+                      disabled={!canAnswer('DP-RETREAT', hero.kind)}
+                      onclick={() => answerFor(hero.kind, 'DP-RETREAT', 'leave')}
                     >
                       {m.round_sheet_leave_action()}
                     </button>
                     <button
                       type="button"
                       class="selector-tab"
-                      disabled={!canAnswer((p) => p.id === 'DP-OVERTIME' && p.hero === hero.kind)}
-                      onclick={() => answerWithdraw(hero.kind)}
+                      disabled={!canAnswer('DP-OVERTIME', hero.kind)}
+                      onclick={() => answerFor(hero.kind, 'DP-OVERTIME', 'withdraw')}
                     >
                       {m.round_sheet_withdraw_action()}
                     </button>
@@ -885,20 +800,20 @@
            needs no UI" does not extend to answering a decision the round has not yielded yet). -->
         {@const heroState = battleState.heroes.find((h) => h.kind === row.hero)}
         {#if heroState?.items.runeStones}
-          {@const dp = findRowDecision((p) => p.id === 'DP-RUNESTONE' && p.hero === row.hero)}
+          {@const dp = findRowDecision(rowDecision('DP-RUNESTONE', row.hero))}
           {#if dp?.id === 'DP-RUNESTONE'}
             <div class="flex flex-wrap items-center gap-2 py-1 pl-4 text-xs">
               <button
                 type="button"
                 class="selector-tab"
-                onclick={() => answerRunestone(row.hero, 'own-dice')}
+                onclick={() => answerFor(row.hero, 'DP-RUNESTONE', 'own-dice')}
               >
                 {m.round_sheet_runestone_own_dice()}
               </button>
               <button
                 type="button"
                 class="selector-tab"
-                onclick={() => answerRunestone(row.hero, 'black-die')}
+                onclick={() => answerFor(row.hero, 'DP-RUNESTONE', 'black-die')}
               >
                 {m.round_sheet_runestone_black_die()}
               </button>
@@ -906,7 +821,7 @@
           {/if}
         {/if}
         {#if heroState !== undefined && heroState.items.brewPortions > 0}
-          {@const dp = findRowDecision((p) => p.id === 'DP-BREW' && p.hero === row.hero)}
+          {@const dp = findRowDecision(rowDecision('DP-BREW', row.hero))}
           {#if dp?.id === 'DP-BREW'}
             <div class="flex flex-col gap-1 py-1 pl-4 text-xs">
               <div class="flex flex-wrap items-center gap-2">
@@ -914,14 +829,14 @@
                 <button
                   type="button"
                   class="selector-tab"
-                  onclick={() => answerBrew(row.hero, 'drink')}
+                  onclick={() => answerFor(row.hero, 'DP-BREW', 'drink')}
                 >
                   {m.round_sheet_brew_drink()}
                 </button>
                 <button
                   type="button"
                   class="selector-tab"
-                  onclick={() => answerBrew(row.hero, 'decline')}
+                  onclick={() => answerFor(row.hero, 'DP-BREW', 'decline')}
                 >
                   {m.round_sheet_brew_decline()}
                 </button>
@@ -934,61 +849,72 @@
           {/if}
         {/if}
         {#if heroState !== undefined && heroState.items.herbs.length > 0}
-          {@const dp = findRowDecision((p) => p.id === 'DP-HERB' && p.hero === row.hero)}
+          {@const dp = findRowDecision(rowDecision('DP-HERB', row.hero))}
           {#if dp?.id === 'DP-HERB'}
             <div class="flex flex-wrap items-center gap-2 py-1 pl-4 text-xs">
               {#each dp.availableTokens as token (token.tokenIndex)}
                 <button
                   type="button"
                   class="selector-tab"
-                  onclick={() => answerHerb(row.hero, token.tokenIndex)}
+                  onclick={() =>
+                    answerFor(row.hero, 'DP-HERB', {
+                      decision: 'use',
+                      tokenIndex: token.tokenIndex,
+                    })}
                 >
                   {m.round_sheet_herb_use({ bonus: token.bonus })}
                 </button>
               {/each}
-              <button type="button" class="selector-tab" onclick={() => answerHerb(row.hero, null)}>
+              <button
+                type="button"
+                class="selector-tab"
+                onclick={() => answerFor(row.hero, 'DP-HERB', { decision: 'none' })}
+              >
                 {m.round_sheet_herb_none()}
               </button>
             </div>
           {/if}
         {/if}
         {#if heroState?.items.shieldUses}
-          {@const dp = findRowDecision((p) => p.id === 'DP-SHIELD' && p.hero === row.hero)}
+          {@const dp = findRowDecision(rowDecision('DP-SHIELD', row.hero))}
           {#if dp?.id === 'DP-SHIELD'}
             <div class="flex flex-wrap items-center gap-2 py-1 pl-4 text-xs">
               <span class="nums">{dp.lossIfUnshielded}</span>
               <button
                 type="button"
                 class="selector-tab"
-                onclick={() => answerShield(row.hero, 'shield')}
+                onclick={() => answerFor(row.hero, 'DP-SHIELD', 'shield')}
               >
                 {m.round_sheet_shield_raise()}
               </button>
               <button
                 type="button"
                 class="selector-tab"
-                onclick={() => answerShield(row.hero, 'no-shield')}
+                onclick={() => answerFor(row.hero, 'DP-SHIELD', 'no-shield')}
               >
                 {m.round_sheet_shield_no_shield()}
               </button>
             </div>
           {/if}
         {/if}
-        {@const flipDp = findRowDecision(
-          (p) => p.id === 'DP-WIZARD-FLIP' && p.ownerHero === row.hero,
-        )}
+        {@const flipDp = findRowDecision(rowDecision('DP-WIZARD-FLIP', row.hero))}
         {#if flipDp?.id === 'DP-WIZARD-FLIP'}
           <div class="flex flex-wrap items-center gap-2 py-1 pl-4 text-xs">
             {#each flipDp.keptDice as face, dieIndex (dieIndex)}
               <button
                 type="button"
                 class="selector-tab"
-                onclick={() => answerWizardFlip(row.hero, dieIndex)}
+                onclick={() =>
+                  answerFor(row.hero, 'DP-WIZARD-FLIP', { decision: 'flip', dieIndex })}
               >
                 {m.round_sheet_wizard_flip_action({ value: String(face) })}
               </button>
             {/each}
-            <button type="button" class="selector-tab" onclick={() => answerWizardFlip(row.hero)}>
+            <button
+              type="button"
+              class="selector-tab"
+              onclick={() => answerFor(row.hero, 'DP-WIZARD-FLIP', { decision: 'decline' })}
+            >
               {m.round_sheet_wizard_flip_decline()}
             </button>
           </div>
@@ -1047,7 +973,7 @@
     <div class="flex flex-col gap-2 border-t border-(--color-rule) pt-3">
       <h3 class="text-sm text-(--color-ink-soft)">{m.round_sheet_log_heading()}</h3>
       {#each pastRounds as past (past.round)}
-        {@const pastHeroesValue = committedHeroesValue(past.rows, allyBonus)}
+        {@const pastHeroesValue = committedHeroesValue(past.rows, past.progress.allyBonus)}
         {@const pastCreatureValue = creatureRowValue(past.progress)}
         <details>
           <summary class="cursor-pointer text-sm">
@@ -1080,9 +1006,8 @@
                   {#if mods !== null && (mods.willpower !== 0 || mods.strength !== 0)}
                     <span class="nums">
                       {m.round_sheet_head_modifier({
-                        willpower:
-                          mods.willpower >= 0 ? `+${mods.willpower}` : String(mods.willpower),
-                        strength: mods.strength >= 0 ? `+${mods.strength}` : String(mods.strength),
+                        willpower: formatSigned(mods.willpower),
+                        strength: formatSigned(mods.strength),
                       })}
                     </span>
                   {/if}

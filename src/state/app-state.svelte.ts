@@ -64,110 +64,6 @@ export interface WorkerError {
   fightSeed: number;
 }
 
-export interface AppState {
-  readonly mode: BattleMode;
-  /** The current live battle — mid-round progress included (spec §11.6). */
-  readonly battleState: BattleState;
-  /** Per round-boundary, for step-back; `[]` while the live battle is still at round 0. */
-  readonly snapshots: BattleState[];
-  readonly decisionLog: LogEntry[];
-  readonly winChanceTrace: TracePoint[];
-  /** Rewinds and mid-round config edits (spec §10.12, ticket 17), rendered as marginal lines
-   *  inside whichever round they happened in. */
-  readonly marginalNotes: MarginalNote[];
-  readonly aggregate: StoredAggregate | null;
-  readonly lastRun: RunRecord | null;
-  /** `odds`'s working document (spec §14.1) — the round-0 snapshot, or `battleState` itself while
-   *  the live battle has not yet left round 0. */
-  readonly configState: BattleState;
-  readonly issues: Issue[];
-  readonly hasBlockingError: boolean;
-  readonly settings: Settings;
-  /** The entry currently being previewed (spec §14.2); `null` when showing the live battle. */
-  readonly viewingEntry: HistoryEntry | null;
-  readonly run: RunStatus;
-  readonly workerAvailable: boolean;
-  readonly lastError: WorkerError | null;
-  /** A higher-major-`schemaVersion` live record was loaded read-only (spec §5.9, §14.8) — every
-   *  mutating method is still callable, but nothing about that is safe; callers should gate on it. */
-  readonly readOnly: boolean;
-  /** `false` when IndexedDB could not be opened and the session is running on an in-memory store
-   *  (spec §14.10): everything works, nothing survives a reload, and the UI has to say so. */
-  readonly storageAvailable: boolean;
-  /** The `history` id of the autosave `#autosaveOnBattleEnd` just wrote (spec §14.7's second
-   *  trigger); `null` once anything else has mutated the session, or before any battle has ended.
-   *  What `nameFinishedFight` promotes. */
-  readonly finishedFightAutosaveId: number | null;
-  /** A save failed this session — the live document or a history entry (spec §14.7). Stays set:
-   *  a full disk rarely frees itself, and the user has to know recent changes may be gone. */
-  readonly saveFailed: boolean;
-  /** Another tab just wrote the live document and this tab re-read it (spec §14.8); true for
-   *  `UPDATED_ELSEWHERE_NOTE_MS`, long enough for a brief note. */
-  readonly updatedInAnotherTab: boolean;
-
-  setMode(mode: BattleMode): void;
-  /** Edits `configState` in place (spec §14.1's "editing in `odds` at round 0 edits the live state
-   *  directly", generalised to "whichever object is currently the round-0 document"). */
-  editConfig(updater: (state: BattleState) => BattleState): void;
-  /** Edits the live, mid-fight `battleState` (round-sheet edits in `play` / `autopilot`); falls
-   *  back to `editConfig` in `odds`, which has no separate mid-fight document.
-   *
-   *  `configEvent: true` (spec §10.4, §10.12) marks this as a config event — a temporary modifier,
-   *  an edit to willpower/strength/hours/participation, or an item's remaining uses, as opposed to
-   *  the round sheet's own raw-field edits (the round number, the die train toggle, a die
-   *  override) which are not decisions and never marginal lines. Recorded only once the fight has
-   *  actually started (round > 0 or a round already in progress) — editing round-0 configuration
-   *  is ordinary setup, not a correction worth annotating. */
-  editBattleState(
-    updater: (state: BattleState) => BattleState,
-    options?: { configEvent?: boolean },
-  ): void;
-  /** Advances the round by one decision, human-driven. Throws in `odds`, which never steps.
-   *
-   *  `at`, given, re-answers a decision already answered earlier in the round currently in
-   *  progress rather than the next pending one — index into `roundAnswers`
-   *  (spec §10.3/§10.4's within-round replay: "the round is recomputed, never mutated"). Whatever
-   *  was answered after `at` is discarded, not reapplied — `battle.ts`'s own replay always
-   *  recomputes purely from round-start plus the answer sequence, so a change partway through
-   *  invalidates everything after it (spec §10.3's "a retroactive archer stop makes his later
-   *  dice cease to exist"). The caller (`play`'s round sheet) is responsible for resuming its own
-   *  auto-advance past whatever this reopens. */
-  step(answer?: Answer, at?: number): StepResult;
-  /** Plays the current round to its end, auto-answering every decision with the auto-policy.
-   *  Valid only in `autopilot`. */
-  autopilotStep(): StepResult;
-  /** Step back a round, unbounded (spec §10.10, ticket 17): pops the last round-boundary
-   *  snapshot and restores it as the live state, discarding whatever the round being stepped
-   *  back out of had done. The round snapshots are the ring — there is no separate bound. A
-   *  no-op at round 0, where there is nothing to step back to. Records a `'rewind'` marginal note
-   *  on the round it reopens, so the log states the rewind rather than presenting the missing
-   *  round as if it had never been played. Valid only in `play` and `autopilot`. */
-  stepBack(): void;
-  /** Promotes the autosave `finishedFightAutosaveId` points at (spec §10.13, §14.7) — a rename,
-   *  not a second entry. No-op once nothing is pointed at (the id is cleared by any further
-   *  mutation). Resolves to whether the rename was saved; a failure sets `saveFailed` and keeps
-   *  the entry promotable, so the user can try again. */
-  nameFinishedFight(name: string): Promise<boolean>;
-  /** Opens fight `fightIndex` of the last run in `play` (spec §8.4): exactly the fight the worker
-   *  played, i.e. the run's template reseeded from `runSeed + index`. No-op while a run is going or
-   *  once its numbers are stale — the index would then point into a different run or setup. */
-  openExampleFight(fightIndex: number): void;
-  /** Draws a fresh run seed and starts a manual run (spec §11.7, §12.1) — the only user action
-   *  that ever draws one mid-session. No-op while `hasBlockingError`. */
-  runManual(): void;
-  /** Asks the current run to stop, keeping its partial numbers (spec §11.9). */
-  cancelRun(): void;
-  /** Opens a history entry as a preview; the live state is untouched until the first edit or step
-   *  (spec §14.2). */
-  openHistoryEntry(id: number): Promise<void>;
-  /** Leaves the preview without adopting it — the live state was never touched, so there is
-   *  nothing to undo. */
-  returnToLive(): void;
-  setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void;
-  /** Unsubscribes from the worker and clears pending timers. */
-  destroy(): void;
-}
-
 const EMPTY_RUN: RunStatus = {
   kind: 'idle',
   runId: null,
@@ -175,27 +71,6 @@ const EMPTY_RUN: RunStatus = {
   fightsCompleted: 0,
   reason: null,
 };
-
-function makeLiveRecordShape(source: {
-  mode: BattleMode;
-  battleState: BattleState;
-  snapshots: BattleState[];
-  decisionLog: LogEntry[];
-  winChanceTrace: TracePoint[];
-  aggregate: StoredAggregate | null;
-  marginalNotes: MarginalNote[];
-}): LiveRecord {
-  return {
-    appVersion: APP_VERSION,
-    mode: source.mode,
-    state: source.battleState,
-    snapshots: source.snapshots,
-    decisionLog: source.decisionLog,
-    winChanceTrace: source.winChanceTrace,
-    aggregate: source.aggregate,
-    marginalNotes: source.marginalNotes,
-  };
-}
 
 /** A round-boundary snapshot as a state to continue from. A committed round's die overrides stay
  *  on its snapshot only so the log can replay that round (`AppState.step`); `snapshots[0]` doubles
@@ -206,7 +81,11 @@ function asLiveState(snapshot: BattleState): BattleState {
     : { ...snapshot, roundDieOverrides: [] };
 }
 
-class AppStateImpl implements AppState {
+/** The one reactive object every UI component reads from. Every getter is a read-only view; every
+ *  mutation goes through a method. Built only by `createAppState`. */
+export type AppState = AppStateImpl;
+
+class AppStateImpl {
   #storage: AndorStorage;
   #workerClient: WorkerClient;
   #now: () => number;
@@ -287,9 +166,11 @@ class AppStateImpl implements AppState {
   get mode(): BattleMode {
     return this.#mode;
   }
+  /** The current live battle — mid-round progress included (spec §11.6). */
   get battleState(): BattleState {
     return this.#battleState;
   }
+  /** Per round-boundary, for step-back; `[]` while the live battle is still at round 0. */
   get snapshots(): BattleState[] {
     return this.#snapshots;
   }
@@ -299,6 +180,8 @@ class AppStateImpl implements AppState {
   get winChanceTrace(): TracePoint[] {
     return this.#winChanceTrace;
   }
+  /** Rewinds and mid-round config edits (spec §10.12, ticket 17), rendered as marginal lines
+   *  inside whichever round they happened in. */
   get marginalNotes(): MarginalNote[] {
     return this.#marginalNotes;
   }
@@ -308,6 +191,8 @@ class AppStateImpl implements AppState {
   get lastRun(): RunRecord | null {
     return this.#lastRun;
   }
+  /** `odds`'s working document (spec §14.1) — the round-0 snapshot, or `battleState` itself while
+   *  the live battle has not yet left round 0. */
   get configState(): BattleState {
     const first = this.#snapshots[0];
     return first === undefined ? this.#battleState : asLiveState(first);
@@ -321,6 +206,7 @@ class AppStateImpl implements AppState {
   get settings(): Settings {
     return this.#settings;
   }
+  /** The entry currently being previewed (spec §14.2); `null` when showing the live battle. */
   get viewingEntry(): HistoryEntry | null {
     return this.#viewingEntry;
   }
@@ -333,19 +219,30 @@ class AppStateImpl implements AppState {
   get lastError(): WorkerError | null {
     return this.#lastError;
   }
+  /** A higher-major-`schemaVersion` live record was loaded read-only (spec §5.9, §14.8) — every
+   *  mutating method is still callable, but nothing about that is safe; callers should gate on it. */
   get readOnly(): boolean {
     return this.#readOnly;
   }
 
+  /** `false` when IndexedDB could not be opened and the session is running on an in-memory store
+   *  (spec §14.10): everything works, nothing survives a reload, and the UI has to say so. */
   get storageAvailable(): boolean {
     return this.#storageAvailable;
   }
+  /** The `history` id of the autosave `#autosaveOnBattleEnd` just wrote (spec §14.7's second
+   *  trigger); `null` once anything else has mutated the session, or before any battle has ended.
+   *  What `nameFinishedFight` promotes. */
   get finishedFightAutosaveId(): number | null {
     return this.#lastAutosaveId;
   }
+  /** A save failed this session — the live document or a history entry (spec §14.7). Stays set:
+   *  a full disk rarely frees itself, and the user has to know recent changes may be gone. */
   get saveFailed(): boolean {
     return this.#saveFailed;
   }
+  /** Another tab just wrote the live document and this tab re-read it (spec §14.8); true for
+   *  `UPDATED_ELSEWHERE_NOTE_MS`, long enough for a brief note. */
   get updatedInAnotherTab(): boolean {
     return this.#updatedInAnotherTab;
   }
@@ -373,7 +270,16 @@ class AppStateImpl implements AppState {
   // -------------------------------------------------------------------------
 
   #snapshotLiveRecord(): LiveRecord {
-    return makeLiveRecordShape(this);
+    return {
+      appVersion: APP_VERSION,
+      mode: this.#mode,
+      state: this.#battleState,
+      snapshots: this.#snapshots,
+      decisionLog: this.#decisionLog,
+      winChanceTrace: this.#winChanceTrace,
+      aggregate: this.#aggregate,
+      marginalNotes: this.#marginalNotes,
+    };
   }
 
   #buildHistoryDraft(origin: 'auto' | 'manual', name: string | null): Omit<HistoryEntry, 'id'> {
@@ -402,6 +308,8 @@ class AppStateImpl implements AppState {
     }
   }
 
+  /** Opens a history entry as a preview; the live state is untouched until the first edit or step
+   *  (spec §14.2). */
   async openHistoryEntry(id: number): Promise<void> {
     const loaded = await this.#storage.history.get(id);
     if (loaded === undefined) return;
@@ -422,6 +330,8 @@ class AppStateImpl implements AppState {
     this.#scheduleDebounce();
   }
 
+  /** Leaves the preview without adopting it — the live state was never touched, so there is
+   *  nothing to undo. */
   returnToLive(): void {
     if (this.#viewingEntryId === null) return;
     const draft = this.#outgoingLiveDraft;
@@ -508,11 +418,7 @@ class AppStateImpl implements AppState {
   // 100 ms progress cadence simply coalesces while hidden — storage's own flush-on-hide (spec
   // §14.6) is unrelated and already wired into `live.write`.
   #scheduleDebounce(): void {
-    if (this.#debounceHandle !== null) clearTimeout(this.#debounceHandle);
-    if (this.#autoRunDelayHandle !== null) clearTimeout(this.#autoRunDelayHandle);
-    this.#debounceHandle = null;
-    this.#autoRunDelayHandle = null;
-
+    this.#clearTimers();
     this.#debounceHandle = setTimeout(() => {
       this.#debounceHandle = null;
       const delay = this.#settings.autoRunDelayMs;
@@ -564,12 +470,23 @@ class AppStateImpl implements AppState {
     this.#afterMutation();
   }
 
+  /** Edits `configState` in place (spec §14.1's "editing in `odds` at round 0 edits the live state
+   *  directly", generalised to "whichever object is currently the round-0 document"). */
   editConfig(updater: (state: BattleState) => BattleState): void {
     this.#beforeMutate();
     this.#applyConfigUpdate(updater);
     this.#afterMutation();
   }
 
+  /** Edits the live, mid-fight `battleState` (round-sheet edits in `play` / `autopilot`); falls
+   *  back to `editConfig` in `odds`, which has no separate mid-fight document.
+   *
+   *  `configEvent: true` (spec §10.4, §10.12) marks this as a config event — a temporary modifier,
+   *  an edit to willpower/strength/hours/participation, or an item's remaining uses, as opposed to
+   *  the round sheet's own raw-field edits (the round number, the die train toggle, a die
+   *  override) which are not decisions and never marginal lines. Recorded only once the fight has
+   *  actually started (round > 0 or a round already in progress) — editing round-0 configuration
+   *  is ordinary setup, not a correction worth annotating. */
   editBattleState(
     updater: (state: BattleState) => BattleState,
     options?: { configEvent?: boolean },
@@ -597,6 +514,16 @@ class AppStateImpl implements AppState {
   // Stepping (spec §5, §14.7's second autosave trigger)
   // -------------------------------------------------------------------------
 
+  /** Advances the round by one decision, human-driven. Throws in `odds`, which never steps.
+   *
+   *  `at`, given, re-answers a decision already answered earlier in the round currently in
+   *  progress rather than the next pending one — index into `roundAnswers`
+   *  (spec §10.3/§10.4's within-round replay: "the round is recomputed, never mutated"). Whatever
+   *  was answered after `at` is discarded, not reapplied — `battle.ts`'s own replay always
+   *  recomputes purely from round-start plus the answer sequence, so a change partway through
+   *  invalidates everything after it (spec §10.3's "a retroactive archer stop makes his later
+   *  dice cease to exist"). The caller (`play`'s round sheet) is responsible for resuming its own
+   *  auto-advance past whatever this reopens. */
   step(answer?: Answer, at?: number): StepResult {
     if (this.#mode === 'odds') {
       throw new Error('state: step() is not valid in odds mode — odds never steps (spec §5.2)');
@@ -636,6 +563,8 @@ class AppStateImpl implements AppState {
     return this.#finishStep(result);
   }
 
+  /** Plays the current round to its end, auto-answering every decision with the auto-policy.
+   *  Valid only in `autopilot`. */
   autopilotStep(): StepResult {
     if (this.#mode !== 'autopilot') {
       throw new Error('state: autopilotStep() is only valid in autopilot mode');
@@ -670,8 +599,12 @@ class AppStateImpl implements AppState {
     return result;
   }
 
-  /** Step back a round, unbounded (spec §10.10, ticket 17). A no-op at round 0 — nothing to step
-   *  back to — rather than throwing, so a caller need not special-case the very first round. */
+  /** Step back a round, unbounded (spec §10.10, ticket 17): pops the last round-boundary
+   *  snapshot and restores it as the live state, discarding whatever the round being stepped
+   *  back out of had done. The round snapshots are the ring — there is no separate bound. A
+   *  no-op at round 0, where there is nothing to step back to. Records a `'rewind'` marginal note
+   *  on the round it reopens, so the log states the rewind rather than presenting the missing
+   *  round as if it had never been played. Valid only in `play` and `autopilot`. */
   stepBack(): void {
     if (this.#mode === 'odds') {
       throw new Error('state: stepBack() is not valid in odds mode — odds has no rounds');
@@ -704,8 +637,10 @@ class AppStateImpl implements AppState {
       });
   }
 
-  /** Promotes the battle-end autosave to a named entry (spec §10.13) — a rename, exactly
-   *  `renameHistoryEntry`'s own "nothing else changes" (spec §14.7), never a second entry. */
+  /** Promotes the autosave `finishedFightAutosaveId` points at (spec §10.13, §14.7) — a rename,
+   *  not a second entry. No-op once nothing is pointed at (the id is cleared by any further
+   *  mutation). Resolves to whether the rename was saved; a failure sets `saveFailed` and keeps
+   *  the entry promotable, so the user can try again. */
   async nameFinishedFight(name: string): Promise<boolean> {
     const id = this.#lastAutosaveId;
     if (id === null) return false;
@@ -719,6 +654,9 @@ class AppStateImpl implements AppState {
     return true;
   }
 
+  /** Opens fight `fightIndex` of the last run in `play` (spec §8.4): exactly the fight the worker
+   *  played, i.e. the run's template reseeded from `runSeed + index`. No-op while a run is going or
+   *  once its numbers are stale — the index would then point into a different run or setup. */
   openExampleFight(fightIndex: number): void {
     const lastRun = this.#lastRun;
     if (lastRun === null || this.#run.kind === 'running') return;
@@ -753,6 +691,8 @@ class AppStateImpl implements AppState {
     this.#run = { kind: 'running', runId, isManual, fightsCompleted: 0, reason: null };
   }
 
+  /** Draws a fresh run seed and starts a manual run (spec §11.7, §12.1) — the only user action
+   *  that ever draws one mid-session. No-op while `hasBlockingError`. */
   runManual(): void {
     if (this.hasBlockingError) return;
     this.#beforeMutate();
@@ -774,6 +714,7 @@ class AppStateImpl implements AppState {
     this.#startRun(true);
   }
 
+  /** Asks the current run to stop, keeping its partial numbers (spec §11.9). */
   cancelRun(): void {
     if (this.#run.kind !== 'running' || this.#run.runId === null) return;
     this.#workerClient.cancel(this.#run.runId, 'user-stopped' satisfies CancelReason);
@@ -871,6 +812,7 @@ class AppStateImpl implements AppState {
     }
   }
 
+  /** Unsubscribes from the worker and clears pending timers. */
   destroy(): void {
     this.#unsubscribeWorker();
     this.#unsubscribeStorage();
@@ -897,9 +839,6 @@ export interface AppStateOptions {
   random?: () => number;
 }
 
-/** Wires up spec §10's composition root: opens (or reuses) storage, spawns (or reuses) the
- *  worker client, loads the live document — bootstrapping a fresh one on a first-ever open — and
- *  returns the one reactive object every future UI component reads from. */
 /**
  * `openStorage()`, but bounded (spec §14.10). Firefox's private windows *throw* from
  * `indexedDB.open`, and `createAppState` is awaited before the app renders anything, so without a
@@ -950,6 +889,9 @@ async function openStorageOrMemory(): Promise<{ storage: AndorStorage; available
   }
 }
 
+/** Wires up spec §10's composition root: opens (or reuses) storage, spawns (or reuses) the
+ *  worker client, loads the live document — bootstrapping a fresh one on a first-ever open — and
+ *  returns the one reactive object every future UI component reads from. */
 export async function createAppState(options: AppStateOptions = {}): Promise<AppState> {
   // An injected storage is a caller who has already decided (the tests): it is available by
   // definition, and nothing here should race it.

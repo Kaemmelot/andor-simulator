@@ -17,6 +17,11 @@ export function formatNumber(value: number): string {
   return value.toFixed(DECIMALS);
 }
 
+/** A temporary modifier as the round sheet prints it: `+2`, `+0`, `-1`. */
+export function formatSigned(value: number): string {
+  return value >= 0 ? `+${value}` : String(value);
+}
+
 /** `estimate.value` and `estimate.halfWidth`, both already ×100 and rounded — for a proportion. */
 export function formatPercentEstimate(estimate: Estimate): { value: string; halfWidth: string } {
   return { value: formatPercent(estimate.value), halfWidth: formatPercent(estimate.halfWidth) };

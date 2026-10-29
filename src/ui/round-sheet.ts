@@ -4,29 +4,8 @@
  * (mirrors `track.ts` beside `Track.svelte`).
  *
  * `DecisionPoint.roundProgress` is carried by every variant (`battle.ts`), so a hero's resolved
- * `dieValue` never goes dark mid-round once it has landed — whichever decision the round is
- * currently paused on always carries the round's latest known progress. The creature's own
- * committed value is still never exposed mid-round (nothing here tries to guess at it; spec
- * §10.8's own example shows `creature —` throughout for exactly this reason).
- *
- * `findAnswerIndex`/`sheetMemoryFromAnswers` are what makes a row affordance "tappable whenever"
- * (spec §10.3/§10.4/§10.5): they recover which index in `roundAnswers` a given hero's decision
- * lives at (a `LogEntry` alone carries no `hero` field), so `RoundSheet.svelte` can call
- * `AppState.step(answer, at)` to reanswer it — the round then genuinely recomputes from that point
- * rather than being patched, since `AppState.step` truncates `roundAnswers` and lets `battle.ts`'s
- * own replay (spec §5.2) do the rest.
- *
- * `dieTrainReveal` (ticket 16, spec §10.7) reads a row's individual dice back off
- * `RoundProgressHero.diceFaces` — it never predicts a draw ahead of the engine, only presents one
- * already made:
- * `battle.ts`'s R1-then-R3 structure means a later hero's dice count cannot be known until the
- * engine actually reaches his own roll (an earlier hero's rune-stone choice, decided interleaved
- * with his row, changes how many draws precede everyone after him), so a genuine look-ahead would
- * have to duplicate that ordering rather than reuse it. The "wait" the die train's toggle promises
- * is therefore in *revealing* an already-rolled row one die at a time, not in delaying the roll —
- * spec §10.7's own wording is exactly this: the sheet "stops on every die with the drawn value
- * pre-filled," not before it is drawn. The archer is the one hero already exempt from this, because
- * `DP-ARCHER-STOP` genuinely does pause the engine before each of his draws.
+ * `dieValue` never goes dark mid-round once it has landed. The creature's own committed value is
+ * never exposed mid-round (spec §10.8's example shows `creature —` throughout for this reason).
  */
 
 import {
@@ -39,6 +18,7 @@ import {
   type HeroState,
   type LogEntry,
   type RoundProgress,
+  type StepResult,
   step as engineStep,
 } from '../engine';
 
@@ -83,7 +63,7 @@ export function defaultAnswerFor(point: DecisionPoint): Answer {
  *  an in-flight worker run — real side effects spec §11.8 ties to *every* call). `null` once the
  *  round has nothing left to decide (creature phase resolved, round `ready` or `done`), and `null`
  *  on a finished battle, which `battle.step` refuses to be called on at all — the sheet stays on
- *  screen after the last round (its outcome block is ticket 17), so it may not throw there. */
+ *  screen after the last round, so it may not throw there. */
 export function peekCurrentDecision(state: BattleState): DecisionPoint | null {
   if (state.outcome !== null) return null;
   const result = engineStep(state);
@@ -145,27 +125,38 @@ export function buildRows(
     });
 }
 
-/** Finds the latest index into `roundAnswers` whose decision matches `predicate`, by replaying the
- *  round from its start. `LogEntry` carries no `hero` field, so recovering "which index was hero
- *  X's `DP-RUNESTONE`" means re-asking the engine what each position's decision actually was —
- *  the only way a row affordance can be "tappable whenever" (spec §10.5) is to find its own
- *  answer back in the sequence before reanswering it via `AppState.step(answer, at)`. Searches
- *  from the end because the most recent matching decision is the one a row affordance almost
- *  always means (e.g. the wizard's latest flip offer, not his first) and because reanswering it
- *  discards the least — `at`'s "everything after is discarded" (spec §10.3) is unavoidable, but
- *  the latest match minimises what it throws away. `O(n²)` in the round's answer count, which
- *  stays small (spec §10.7: ~15 dice a round). */
+/** The decision each of this round's answers answered: `roundDecisions(state)[i]` is the point
+ *  `roundAnswers[i]` was given to. `LogEntry`/`Answer` carry no `hero`, so this replay is how a row
+ *  affordance finds its own answer back in the sequence to reanswer it via `AppState.step(answer,
+ *  at)` (spec §10.3/§10.5's "tappable whenever"). */
+export function roundDecisions(battleState: BattleState): DecisionPoint[] {
+  const points: DecisionPoint[] = [];
+  if (battleState.outcome !== null) return points;
+  let result = engineStep({ ...battleState, roundAnswers: [] });
+  for (const answer of battleState.roundAnswers) {
+    if (result.kind !== 'awaiting') break;
+    points.push(result.at);
+    result = engineStep(result.state, answer);
+  }
+  return points;
+}
+
+/** The latest index into `roundAnswers` whose decision matches `predicate` — the latest because it
+ *  is the one a row affordance almost always means (the wizard's latest flip offer, not his first),
+ *  and reanswering it discards the least of what came after (spec §10.3). */
 export function findAnswerIndex(
   battleState: BattleState,
   predicate: (point: DecisionPoint) => boolean,
 ): number | null {
-  for (let i = battleState.roundAnswers.length - 1; i >= 0; i -= 1) {
-    const truncated: BattleState = {
-      ...battleState,
-      roundAnswers: battleState.roundAnswers.slice(0, i),
-    };
-    const peeked = engineStep(truncated);
-    if (peeked.kind === 'awaiting' && predicate(peeked.at)) return i;
+  return lastIndexMatching(roundDecisions(battleState), predicate);
+}
+
+export function lastIndexMatching(
+  points: readonly DecisionPoint[],
+  predicate: (point: DecisionPoint) => boolean,
+): number | null {
+  for (let i = points.length - 1; i >= 0; i -= 1) {
+    if (predicate(points[i]!)) return i;
   }
   return null;
 }
@@ -195,18 +186,8 @@ export function sheetMemoryFromAnswers(battleState: BattleState): SheetMemory {
   const withdrawnHeroes = new Set<HeroKind>();
   const hoursPaid = new Set<HeroKind>();
   const overtimePaid = new Set<HeroKind>();
-  for (let i = 0; i < battleState.roundAnswers.length; i += 1) {
-    const answer = battleState.roundAnswers[i];
-    if (answer === undefined) continue;
-    if (answer.id !== 'DP-RETREAT' && answer.id !== 'DP-OVERTIME') continue;
-    const truncated: BattleState = {
-      ...battleState,
-      roundAnswers: battleState.roundAnswers.slice(0, i),
-    };
-    const peeked = engineStep(truncated);
-    // Unreachable: a valid index always has a decision behind it.
-    if (peeked.kind !== 'awaiting') continue;
-    const point = peeked.at;
+  roundDecisions(battleState).forEach((point, i) => {
+    const answer = battleState.roundAnswers[i]!;
     if (answer.id === 'DP-RETREAT' && point.id === 'DP-RETREAT') {
       if (answer.value === 'leave') leftHeroes.add(point.hero);
       else if (point.overtimeCost === 0) hoursPaid.add(point.hero);
@@ -215,7 +196,7 @@ export function sheetMemoryFromAnswers(battleState: BattleState): SheetMemory {
       if (answer.value === 'withdraw') withdrawnHeroes.add(point.hero);
       else overtimePaid.add(point.hero);
     }
-  }
+  });
   return { leftHeroes, withdrawnHeroes, hoursPaid, overtimePaid };
 }
 
@@ -225,6 +206,55 @@ export function sheetMemoryFromAnswers(battleState: BattleState): SheetMemory {
 export function activeRowHero(rows: readonly RoundSheetHeroRow[]): HeroKind | null {
   const row = rows.find((r) => r.state === 'not-started' || r.state === 'current');
   return row?.hero ?? null;
+}
+
+/** Whether a row is past its turn this round — resolved, left or withdrawn. A missing row counts
+ *  as resolved: there is nothing left to wait for on it. */
+export function rowIsResolved(row: RoundSheetHeroRow | undefined): boolean {
+  return row === undefined || (row.state !== 'current' && row.state !== 'not-started');
+}
+
+/** The live sheet's rows as of `point`, the decision the round is paused on. */
+export function liveRows(battleState: BattleState, point: DecisionPoint): RoundSheetHeroRow[] {
+  const memory = sheetMemoryFromAnswers(battleState);
+  return buildRows(
+    battleState.heroes,
+    point.roundProgress,
+    point,
+    memory.leftHeroes,
+    memory.withdrawnHeroes,
+  );
+}
+
+/** A round has far fewer decisions than this (spec §10.7: ~15 dice a round); the bound only
+ *  exists so a `stop` predicate that never becomes true cannot hang the tab. */
+const MAX_AUTO_ANSWERS = 500;
+
+/**
+ * `Next`'s engine (spec §10.5): answers every non-blocking decision with `play`'s fixed default
+ * through `step` until `stop` says the sheet has arrived, a blocking moment lands (the archer's
+ * roll-again/stop), or the round commits. `stop` sees rows rebuilt after each answer rather than
+ * the pending `point.hero`, because R1 (`DP-RETREAT`/`DP-OVERTIME`) runs for every hero before
+ * anyone's dice — stopping on the pending hero changing would stop one full row short.
+ *
+ * Returns the progress of the decision it stopped on, or `null` if the round committed or had
+ * nothing left to decide.
+ */
+export function pumpRound(
+  battleState: BattleState,
+  step: (answer: Answer) => StepResult,
+  stop: (rows: RoundSheetHeroRow[]) => boolean,
+): RoundProgress | null {
+  let state = battleState;
+  let point = peekCurrentDecision(state);
+  for (let guard = 0; guard < MAX_AUTO_ANSWERS && point !== null; guard += 1) {
+    if (isBlocking(point) || stop(liveRows(state, point))) return point.roundProgress;
+    const result = step(defaultAnswerFor(point));
+    if (result.kind !== 'awaiting') return null;
+    state = result.state;
+    point = result.at;
+  }
+  return point?.roundProgress ?? null;
 }
 
 /** One hero row's battle value — strength, this round's strength modifier, and the die that
@@ -263,23 +293,13 @@ export function committedHeroesValue(
  *  round paused on decision `j`, the last one at which his die had not yet landed.
  *
  *  For a hero whose row holds no decision of its own — no rune stone, brew, herb, flip or archer
- *  stop — decision `j` belongs to another row, because a die with nothing to decide about it is
- *  not separately addressable until ticket 16 gives every die its own step. The round still
- *  genuinely reopens at a point before he rolled, which is as close as the engine's own order
- *  allows anyone to get. */
+ *  stop — decision `j` belongs to another row: a die is not a decision point, so the round reopens
+ *  at the last decision before he rolled, as close as the engine's own order allows. */
 export function rewindIndexForRow(battleState: BattleState, hero: HeroKind): number | null {
-  const dieHasLandedAt = (index: number): boolean => {
-    const truncated: BattleState = {
-      ...battleState,
-      roundAnswers: battleState.roundAnswers.slice(0, index),
-    };
-    const peeked = engineStep(truncated);
-    // Unreachable for an in-range index: a valid one always has a decision behind it.
-    if (peeked.kind !== 'awaiting') return true;
-    return (peeked.at.roundProgress.heroes.find((p) => p.hero === hero)?.dieValue ?? null) !== null;
-  };
-  for (let j = battleState.roundAnswers.length - 1; j >= 0; j -= 1) {
-    if (!dieHasLandedAt(j)) return j >= 1 ? j - 1 : null;
+  const points = roundDecisions(battleState);
+  for (let j = points.length - 1; j >= 0; j -= 1) {
+    const landed = points[j]!.roundProgress.heroes.find((p) => p.hero === hero)?.dieValue ?? null;
+    if (landed === null) return j >= 1 ? j - 1 : null;
   }
   return null;
 }
