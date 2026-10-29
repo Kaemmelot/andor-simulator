@@ -12,7 +12,6 @@ import {
   EMPTY_WELFORD,
   meanEstimate,
   summarize,
-  updateWelford,
 } from '../stats';
 
 /** `StoredAggregate` restates `Aggregate` field-for-field (see `storage/types.ts`'s own comment)
@@ -44,16 +43,14 @@ export function toReport(stored: StoredAggregate, heroes: readonly HeroState[]):
 
 /** Tier 2's "mean rounds" (spec §8.6) — not a field `stats.Report` carries, since it is exact,
  *  not sampled: every finished fight's round count is known, so it is recovered from
- *  `roundHistogram` rather than the worker growing a second Welford accumulator for it. Folded
- *  through the same `updateWelford`/`meanEstimate` pair as the willpower mean, so it inherits the
- *  same `n < MIN_SAMPLES_FOR_MEAN` guard (spec §8.2) rather than a second, hand-rolled one. */
+ *  `roundHistogram` rather than the worker growing a second Welford accumulator for it. The
+ *  histogram's own sums give the Welford state directly (one pass per bin, not per fight — this
+ *  reruns on every progress tick), and it goes through the same `meanEstimate` as the willpower
+ *  mean, so it inherits the same `n < MIN_SAMPLES_FOR_MEAN` guard (spec §8.2). */
 export function meanRoundsEstimate(roundHistogram: readonly number[]): Estimate | null {
-  let state = EMPTY_WELFORD;
-  roundHistogram.forEach((count, index) => {
-    const rounds = index + 1;
-    for (let i = 0; i < count; i += 1) {
-      state = updateWelford(state, rounds);
-    }
-  });
-  return meanEstimate(state);
+  const n = roundHistogram.reduce((sum, count) => sum + count, 0);
+  if (n === 0) return meanEstimate(EMPTY_WELFORD);
+  const mean = roundHistogram.reduce((sum, count, index) => sum + count * (index + 1), 0) / n;
+  const m2 = roundHistogram.reduce((sum, count, index) => sum + count * (index + 1 - mean) ** 2, 0);
+  return meanEstimate({ n, mean, m2 });
 }

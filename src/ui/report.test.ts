@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { HeroState } from '../engine';
 import type { StoredAggregate } from '../state';
+import { EMPTY_WELFORD, meanEstimate, updateWelford } from '../stats';
 import { meanRoundsEstimate, startingStrengthByKind, toReport } from './report';
 
 function makeHero(kind: HeroState['kind'], strength: number): HeroState {
@@ -66,6 +67,19 @@ describe('meanRoundsEstimate', () => {
     expect(estimate).not.toBeNull();
     expect(estimate?.value).toBe(1);
     expect(estimate?.halfWidth).toBe(0);
+  });
+
+  it('matches folding every fight through Welford one at a time', () => {
+    const bins = [120, 340, 95, 30, 7, 2, 1, ...new Array(13).fill(0)];
+    let state = EMPTY_WELFORD;
+    bins.forEach((count, index) => {
+      for (let i = 0; i < count; i += 1) state = updateWelford(state, index + 1);
+    });
+    const expected = meanEstimate(state);
+
+    const estimate = meanRoundsEstimate(bins);
+    expect(estimate?.value).toBeCloseTo(expected?.value ?? NaN, 10);
+    expect(estimate?.halfWidth).toBeCloseTo(expected?.halfWidth ?? NaN, 10);
   });
 });
 
