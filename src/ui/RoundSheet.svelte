@@ -850,10 +850,9 @@
               { value: { decision: 'decline' }, label: m.round_sheet_wizard_flip_decline() },
             ])}
             {#if showWizardFlipHint}
+              {@const threshold = wizardFlipThreshold(flip).threshold}
               <span class="nums text-(--color-ink-soft)">
-                {m.round_sheet_wizard_flip_hint({
-                  value: formatNumber(wizardFlipThreshold(flip).threshold),
-                })}
+                {m.round_sheet_wizard_flip_hint({ value: threshold.toFixed(2) })}
               </span>
             {/if}
           </div>

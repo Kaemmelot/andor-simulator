@@ -121,13 +121,14 @@ function progressHero(
 
 describe('the layering', () => {
   it('is never imported by the engine itself — policy is layered on top of it', () => {
-    // `index.ts` is the barrel, not engine logic: it re-exports `project` for the advisories (§10.9).
     const sources = import.meta.glob(
-      ['./battle.ts', './dice.ts', './expectations.ts', './domain.ts', './rng.ts'],
+      ['./battle.ts', './dice.ts', './expectations.ts', './domain.ts', './rng.ts', './index.ts'],
       { query: '?raw', import: 'default', eager: true },
     ) as Record<string, string>;
     for (const source of Object.values(sources)) {
-      expect(source).not.toMatch(/from '\.\/policy'/);
+      // The barrel's two policy re-exports are the advisories' seam (spec §10.9); nothing else.
+      const rest = source.replace(/^export (type )?\{[^}]*\} from '\.\/policy';$/gm, '');
+      expect(rest).not.toMatch(/from '\.\/policy'/);
     }
   });
 

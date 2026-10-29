@@ -326,8 +326,9 @@
       {#if showingRoundSheet}
         <RoundSheet
           autopilot={state.mode === 'autopilot'}
-          showWizardFlipHint={state.settings.showWizardFlipHint}
-          showProjectedBattleValue={state.settings.showProjectedBattleValue}
+          showWizardFlipHint={state.mode === 'play' && state.settings.showWizardFlipHint}
+          showProjectedBattleValue={state.mode === 'play' &&
+            state.settings.showProjectedBattleValue}
           onAdvance={() => state.autopilotStep()}
           onAdvanceToEnd={() => state.autopilotToEnd()}
           initialSteps={harness.sheetSteps}

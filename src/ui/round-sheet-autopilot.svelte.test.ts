@@ -33,6 +33,7 @@ function mountSheet(props: {
   autopilot: boolean;
   dieTrainWaits?: boolean;
   showProjectedBattleValue?: boolean;
+  showWizardFlipHint?: boolean;
 }) {
   const base = createDefaultBattleState(1);
   const state = $state<{ autopilot: boolean; battle: BattleState }>({
@@ -56,6 +57,7 @@ function mountSheet(props: {
           return state.battle;
         },
         showProjectedBattleValue: props.showProjectedBattleValue ?? false,
+        showWizardFlipHint: props.showWizardFlipHint ?? false,
         snapshots: [],
         marginalNotes: [],
         finishedFightAutosaveId: null,
@@ -133,5 +135,18 @@ describe('the projected-battle-value advisory (spec §10.8, ticket 20)', () => {
     mountSheet({ autopilot: false });
     await stepOnce();
     expect(foot()).not.toMatch(/expected to reach/);
+  });
+
+  it('puts the policy’s flip threshold beside the flip choices only when switched on', async () => {
+    mountSheet({ autopilot: false, showWizardFlipHint: true });
+    await stepOnce();
+    expect(foot()).toMatch(/Flip only for a gain of \d+\.\d{2} or more/);
+  });
+
+  it('shows no flip hint by default', async () => {
+    mountSheet({ autopilot: false });
+    await stepOnce();
+    expect(foot()).toContain('Decline the flip');
+    expect(foot()).not.toMatch(/Flip only for a gain/);
   });
 });
