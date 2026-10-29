@@ -1045,3 +1045,88 @@ describe('another tab and failed saves (spec §14.7, §14.8)', () => {
     await vi.waitFor(() => expect(appState.saveFailed).toBe(true));
   });
 });
+
+type Harness = Awaited<ReturnType<typeof setup>>;
+
+describe('win-chance trace (spec §8.7, ticket 19)', () => {
+  function finishRun(
+    appState: Harness['appState'],
+    worker: Harness['worker'],
+    reason: 'cap' | 'user-stopped' = 'cap',
+  ) {
+    appState.runManual();
+    const { runId } = worker.runs.at(-1)!;
+    if (reason === 'user-stopped') {
+      worker.emit({ type: 'cancelled', runId, reason, aggregate: makeAggregate(), fightsRun: 5 });
+    } else {
+      worker.emit({
+        type: 'done',
+        runId,
+        aggregate: makeAggregate(),
+        fightsRun: 100,
+        reason,
+        runSeed: 1,
+        elapsedMs: 5,
+      });
+    }
+  }
+
+  it('stays empty in odds', async () => {
+    const { appState, worker } = await setup();
+    finishRun(appState, worker);
+    expect(appState.winChanceTrace).toEqual([]);
+  });
+
+  it('records a point per completed run keyed by round, skips user-stopped runs, and step back drops later rounds', async () => {
+    const { appState, worker } = await setup();
+    appState.setMode('autopilot');
+    finishRun(appState, worker, 'user-stopped');
+    expect(appState.winChanceTrace).toEqual([]);
+    finishRun(appState, worker);
+    finishRun(appState, worker);
+    expect(appState.winChanceTrace.map((p) => p.round)).toEqual([0]);
+
+    appState.autopilotStep();
+    expect(appState.battleState.round).toBe(1);
+    finishRun(appState, worker);
+    expect(appState.winChanceTrace.map((p) => p.round)).toEqual([0, 1]);
+
+    appState.stepBack();
+    expect(appState.winChanceTrace.map((p) => p.round)).toEqual([0]);
+  });
+
+  it('seeds the round-0 baseline from current odds numbers when leaving odds', async () => {
+    const { appState, worker } = await setup();
+    finishRun(appState, worker);
+    appState.setMode('play');
+    expect(appState.winChanceTrace.map((p) => p.round)).toEqual([0]);
+  });
+
+  it("does not let a run from a half-played round overwrite that round's point", async () => {
+    const { appState, worker } = await setup();
+    appState.editConfig((s) => ({
+      ...s,
+      creature: { ...s.creature, health: { unit: 'willpower', current: 999 } },
+    }));
+    appState.setMode('play');
+    finishRun(appState, worker);
+    const before = appState.winChanceTrace;
+    const result = appState.step();
+    if (result.kind !== 'awaiting') throw new Error('expected a pending decision');
+    appState.step(policy(result.at, result.state));
+    expect(appState.battleState.roundAnswers).toHaveLength(1);
+    appState.runManual();
+    worker.emit({
+      type: 'done',
+      runId: worker.runs.at(-1)!.runId,
+      aggregate: makeAggregate({
+        outcomeCounts: { ...makeAggregate().outcomeCounts, 'creature-defeated': 1 },
+      }),
+      fightsRun: 100,
+      reason: 'cap',
+      runSeed: 1,
+      elapsedMs: 5,
+    });
+    expect(appState.winChanceTrace).toEqual(before);
+  });
+});

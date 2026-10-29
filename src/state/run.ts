@@ -2,9 +2,9 @@
 // unit-testable without a Svelte component context.
 
 import { AUTO_RUN_FLOOR_FIGHTS, AUTO_RUN_MAX_FIGHTS } from '../config';
-import type { Aggregate } from '../stats';
+import { type Aggregate, wilsonEstimate } from '../stats';
 import type { Stopping } from '../protocol';
-import type { StoredAggregate } from '../storage';
+import type { StoredAggregate, TracePoint } from '../storage';
 import type { Settings } from './settings';
 
 /** A manual Run's stopping rule (spec §12.1) — a fight count, no precision target, no time limit. */
@@ -47,4 +47,23 @@ export function toStoredAggregate(
     roundHistogram: aggregate.roundHistogram,
     firstFightIndex: aggregate.firstFightIndex,
   };
+}
+
+/** The win-chance reading a completed run contributes at `round` (spec §8.7) — the same Wilson
+ *  estimate tier 1 shows. */
+export function toTracePoint(
+  round: number,
+  aggregate: Pick<Aggregate, 'outcomeCounts' | 'fights'>,
+): TracePoint {
+  const { value, halfWidth } = wilsonEstimate(
+    aggregate.outcomeCounts['creature-defeated'],
+    aggregate.fights,
+  );
+  return { round, winChance: value, halfWidth };
+}
+
+/** Writes `point` into a win-chance trace keyed by round (spec §8.7): it replaces any point for the
+ *  same round, and the trace stays sorted by round. */
+export function upsertTracePoint(trace: readonly TracePoint[], point: TracePoint): TracePoint[] {
+  return [...trace.filter((p) => p.round !== point.round), point].sort((a, b) => a.round - b.round);
 }

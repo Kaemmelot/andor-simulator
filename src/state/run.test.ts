@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AUTO_RUN_FLOOR_FIGHTS, AUTO_RUN_MAX_FIGHTS } from '../config';
 import type { Aggregate } from '../stats';
-import { autoRunStopping, manualStopping, toStoredAggregate } from './run';
+import { autoRunStopping, manualStopping, toStoredAggregate, upsertTracePoint } from './run';
 
 describe('manualStopping', () => {
   it('is a fixed fight cap, taken straight from the setting', () => {
@@ -55,5 +55,15 @@ describe('toStoredAggregate', () => {
       roundHistogram: [1, 2, 3],
       firstFightIndex: aggregate.firstFightIndex,
     });
+  });
+});
+
+describe('upsertTracePoint', () => {
+  it('keys by round: replaces the same round and keeps rounds sorted', () => {
+    const a = { round: 0, winChance: 0.6, halfWidth: 0.01 };
+    const c = { round: 2, winChance: 0.4, halfWidth: 0.01 };
+    const b = { round: 1, winChance: 0.5, halfWidth: 0.01 };
+    const c2 = { round: 2, winChance: 0.3, halfWidth: 0.02 };
+    expect(upsertTracePoint(upsertTracePoint([a, c], b), c2)).toEqual([a, b, c2]);
   });
 });

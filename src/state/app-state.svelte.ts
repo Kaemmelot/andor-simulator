@@ -45,7 +45,13 @@ import {
 } from '../storage';
 import { type WorkerClient, createWorkerClient } from '../worker/client';
 import { createDefaultBattleState } from './bootstrap';
-import { autoRunStopping, manualStopping, toStoredAggregate } from './run';
+import {
+  autoRunStopping,
+  manualStopping,
+  toStoredAggregate,
+  toTracePoint,
+  upsertTracePoint,
+} from './run';
 import { DEFAULT_SETTINGS, type Settings, hydrateSettings } from './settings';
 
 export type { Settings, Theme } from './settings';
@@ -125,6 +131,8 @@ class AppStateImpl {
   #autoRunDelayHandle: ReturnType<typeof setTimeout> | null = null;
   #currentStopping: Stopping | null = null;
   #currentRunSeed = 0;
+  #currentRunRound = 0;
+  #currentRunAtBoundary = true;
   #runStartedAt = 0;
 
   constructor(init: {
@@ -458,6 +466,14 @@ class AppStateImpl {
   setMode(mode: BattleMode): void {
     this.#beforeMutate();
     const enteringOddsFresh = mode === 'odds' && this.#mode !== 'odds';
+    // The current `odds` numbers are the round-0 baseline of the fight being started (spec §8.7).
+    const odds = this.#aggregate;
+    if (this.#mode === 'odds' && mode !== 'odds' && odds?.staleness === 'current') {
+      this.#winChanceTrace = upsertTracePoint(
+        this.#winChanceTrace,
+        toTracePoint(0, { outcomeCounts: odds.outcomeCounts, fights: odds.fightsRun }),
+      );
+    }
     this.#mode = mode;
     if (enteringOddsFresh) {
       this.#applyConfigUpdate((state) => reseed(state, this.#drawSeed()));
@@ -617,6 +633,7 @@ class AppStateImpl {
     const reopenedRound = restored.round + 1;
     this.#snapshots = this.#snapshots.slice(0, -1);
     this.#battleState = asLiveState(restored);
+    this.#winChanceTrace = this.#winChanceTrace.filter((p) => p.round <= restored.round);
     this.#marginalNotes = [
       ...this.#marginalNotes,
       { round: reopenedRound, kind: 'rewind', at: this.#now() },
@@ -685,6 +702,8 @@ class AppStateImpl {
     const stopping = isManual ? manualStopping(this.#settings) : autoRunStopping(this.#settings);
     this.#currentStopping = stopping;
     this.#currentRunSeed = sourceState.seed;
+    this.#currentRunRound = sourceState.round;
+    this.#currentRunAtBoundary = sourceState.roundAnswers.length === 0;
     this.#runStartedAt = this.#now();
     const runId = this.#workerClient.run(sourceState, { stopping });
     this.#run = { kind: 'running', runId, isManual, fightsCompleted: 0, reason: null };
@@ -758,6 +777,14 @@ class AppStateImpl {
       }
       case 'done': {
         if (this.#run.kind !== 'running') return;
+        // Completed runs only, manual or auto (spec §8.7); `odds` has no rounds, so no trace. A
+        // half-played round is not "the position after round r", so it must not overwrite point r.
+        if (this.#mode !== 'odds' && this.#currentRunAtBoundary && message.fightsRun > 0) {
+          this.#winChanceTrace = upsertTracePoint(
+            this.#winChanceTrace,
+            toTracePoint(this.#currentRunRound, message.aggregate),
+          );
+        }
         this.#finishRun(
           message.aggregate,
           message.fightsRun,

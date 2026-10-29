@@ -1,6 +1,6 @@
 # 19: The win-chance trace
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 18
 
 **What to build:** the story of a fight in ten dots. Under the win chance, a sparkline shows what the

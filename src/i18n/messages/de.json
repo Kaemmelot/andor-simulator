@@ -217,5 +217,9 @@
   "outcome_block_hours_line": "Stunden bezahlt: {hours} - Überstunden: {overtime}",
   "outcome_block_name_label": "Name",
   "outcome_block_name_action": "Kampf benennen",
-  "outcome_block_named_confirmation": "Gespeichert als \"{name}\""
+  "outcome_block_named_confirmation": "Gespeichert als \"{name}\"",
+  "rail_trace_label": "Gewinnchance über {count} Runden: {earlier}, aktuell {current}.",
+  "rail_trace_label_imprecise": "Gewinnchance über {count} Runden: {earlier}, aktuell {current}. Einige Werte sind ungenau (bis zu ± {halfWidth} %).",
+  "rail_trace_help_label": "Erklären: Verlauf der Gewinnchance",
+  "rail_trace_help_text": "Jeder Punkt ist die Gewinnchance zu Beginn einer Runde, aus dem dort abgeschlossenen Lauf. Runden ohne abgeschlossenen Lauf haben keinen Punkt. Größere Punkte sind ungenauere Werte."
 }

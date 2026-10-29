@@ -260,6 +260,8 @@
       heroes={editable?.heroes ?? []}
       lastRun={state.lastRun}
       manualFightCap={state.settings.manualFightCount}
+      trace={state.winChanceTrace}
+      precisionTarget={state.settings.autoRunPrecision}
       isDragonFight={editable?.creature.health.unit === 'lives'}
       runDisabled={state.hasBlockingError}
       {onModeChange}

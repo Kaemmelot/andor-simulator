@@ -217,5 +217,9 @@
   "outcome_block_hours_line": "Hours spent: {hours} - overtime: {overtime}",
   "outcome_block_name_label": "Name",
   "outcome_block_name_action": "Name this fight",
-  "outcome_block_named_confirmation": "Saved as \"{name}\""
+  "outcome_block_named_confirmation": "Saved as \"{name}\"",
+  "rail_trace_label": "Win chance over {count} rounds: {earlier}, now {current}.",
+  "rail_trace_label_imprecise": "Win chance over {count} rounds: {earlier}, now {current}. Some readings are imprecise (up to ± {halfWidth} %).",
+  "rail_trace_help_label": "Explain: win-chance trace",
+  "rail_trace_help_text": "Each dot is the win chance at the start of a round, from the run that finished there. Rounds without a finished run have no dot. Bigger dots are less precise readings."
 }

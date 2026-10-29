@@ -11,7 +11,9 @@
     formatPercentEstimate,
     fullHistogram,
   } from './format';
+  import type { TracePoint } from '../storage';
   import { meanRoundsEstimate, toReport } from './report';
+  import WinTrace from './WinTrace.svelte';
 
   /**
    * The rail (spec §13.1, §11.9, §12.4): mode, the Run/Stop button, and the three presentation
@@ -36,6 +38,8 @@
     heroes,
     lastRun,
     manualFightCap,
+    trace = [],
+    precisionTarget,
     isDragonFight,
     runDisabled = false,
     onModeChange,
@@ -49,6 +53,8 @@
     heroes: readonly HeroState[];
     lastRun: RunRecord | null;
     manualFightCap: number;
+    trace?: readonly TracePoint[];
+    precisionTarget: number;
     isDragonFight: boolean;
     /** Errors block the Run button; warnings block nothing (spec §6). */
     runDisabled?: boolean;
@@ -168,6 +174,7 @@
         <p class="text-sm text-(--color-ink-soft)">{m.rail_win_chance_label()}</p>
         {#if stale}<p class="text-xs text-(--color-ink-soft)">{m.rail_recomputing()}</p>{/if}
       </div>
+      <WinTrace {trace} {precisionTarget} />
     {/if}
     <button
       type="button"
