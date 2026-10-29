@@ -735,7 +735,7 @@ class AppStateImpl implements AppState {
     this.#currentStopping = stopping;
     this.#currentRunSeed = sourceState.seed;
     this.#runStartedAt = this.#now();
-    const runId = this.#workerClient.run(sourceState, { stopping, histogram: true });
+    const runId = this.#workerClient.run(sourceState, { stopping });
     this.#run = { kind: 'running', runId, isManual, fightsCompleted: 0, reason: null };
   }
 

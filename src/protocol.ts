@@ -24,7 +24,6 @@ export type Stopping =
 
 export interface RunOptions {
   stopping: Stopping;
-  histogram: boolean;
 }
 
 /** `user-stopped` keeps the partial snapshot; `superseded` discards it (spec §11.4). */

@@ -137,7 +137,7 @@ describe('the worker message boundary', () => {
       type: 'run',
       runId: 1,
       state: template,
-      options: { stopping: { kind: 'fixed', fightCap: 500 }, histogram: false },
+      options: { stopping: { kind: 'fixed', fightCap: 500 } },
     });
 
     const done = await waitFor((m) => m.type === 'done' && m.runId === 1);
@@ -162,7 +162,7 @@ describe('the worker message boundary', () => {
       type: 'run',
       runId: 1,
       state: template,
-      options: { stopping: { kind: 'fixed', fightCap: 64 }, histogram: false },
+      options: { stopping: { kind: 'fixed', fightCap: 64 } },
     });
 
     const done = await waitFor((m) => m.type === 'done' && m.runId === 1);
@@ -176,14 +176,14 @@ describe('the worker message boundary', () => {
       type: 'run',
       runId: 1,
       state: template,
-      options: { stopping: { kind: 'fixed', fightCap: CANCEL_CHECK_FIGHTS * 3 }, histogram: false },
+      options: { stopping: { kind: 'fixed', fightCap: CANCEL_CHECK_FIGHTS * 3 } },
     });
     // Supersedes run 1 before it can finish its first batch's yield.
     send({
       type: 'run',
       runId: 2,
       state: template,
-      options: { stopping: { kind: 'fixed', fightCap: 10 }, histogram: false },
+      options: { stopping: { kind: 'fixed', fightCap: 10 } },
     });
 
     await waitFor((m) => m.type === 'done' && m.runId === 2);
@@ -196,7 +196,7 @@ describe('the worker message boundary', () => {
       type: 'run',
       runId: 1,
       state: template,
-      options: { stopping: { kind: 'fixed', fightCap: 100_000 }, histogram: false },
+      options: { stopping: { kind: 'fixed', fightCap: 100_000 } },
     });
     send({ type: 'cancel', runId: 1, reason: 'user-stopped' });
 
@@ -214,7 +214,7 @@ describe('the worker message boundary', () => {
       type: 'run',
       runId: 1,
       state: template,
-      options: { stopping: { kind: 'fixed', fightCap: 100_000 }, histogram: false },
+      options: { stopping: { kind: 'fixed', fightCap: 100_000 } },
     });
     send({ type: 'cancel', runId: 1, reason: 'superseded' });
 
@@ -228,7 +228,7 @@ describe('the worker message boundary', () => {
       type: 'run',
       runId: 1,
       state: template,
-      options: { stopping: { kind: 'fixed', fightCap: 10 }, histogram: false },
+      options: { stopping: { kind: 'fixed', fightCap: 10 } },
     });
 
     const error = await waitFor((m) => m.type === 'error' && m.runId === 1);
@@ -257,7 +257,6 @@ describe('the worker message boundary', () => {
           maxFights: 100_000,
           timeBudgetMs: null,
         },
-        histogram: false,
       },
     });
 
@@ -282,7 +281,6 @@ describe('the worker message boundary', () => {
           maxFights: 100_000,
           timeBudgetMs: null,
         },
-        histogram: false,
       },
     });
 
@@ -308,7 +306,6 @@ describe('the worker message boundary', () => {
           maxFights: CANCEL_CHECK_FIGHTS * 2,
           timeBudgetMs: null,
         },
-        histogram: false,
       },
     });
 
@@ -332,7 +329,6 @@ describe('the worker message boundary', () => {
           maxFights: 100_000,
           timeBudgetMs: 0.0001,
         },
-        histogram: false,
       },
     });
 
@@ -349,7 +345,7 @@ describe('the worker message boundary', () => {
       type: 'run',
       runId: 1,
       state: template,
-      options: { stopping: { kind: 'fixed', fightCap: 10 }, histogram: false },
+      options: { stopping: { kind: 'fixed', fightCap: 10 } },
     });
 
     const error = await waitFor((m) => m.type === 'error' && m.runId === 1);

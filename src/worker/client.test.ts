@@ -38,7 +38,7 @@ class MockWorker {
   }
 }
 
-const runOptions: RunOptions = { stopping: { kind: 'fixed', fightCap: 10 }, histogram: false };
+const runOptions: RunOptions = { stopping: { kind: 'fixed', fightCap: 10 } };
 
 describe('createWorkerClient', () => {
   let originalWorker: typeof Worker | undefined;
