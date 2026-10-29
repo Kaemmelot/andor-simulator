@@ -1,7 +1,7 @@
 <script lang="ts">
+  import { MediaQuery } from 'svelte/reactivity';
   import { DEFAULT_TEXT_SIZE_PX, TEXT_SIZE_LADDER } from './config';
   import type {
-    BattleOutcome,
     CreaturePreset,
     CreatureState,
     Difficulty,
@@ -9,7 +9,7 @@
     HeroState,
     PolicySettings,
   } from './engine';
-  import { deriveFightSeed, reseed } from './engine';
+  import { reseed } from './engine';
   import { m } from './i18n';
   import { type AppState, type BattleMode, type Settings, createAppState } from './state';
   import CreaturePanel from './ui/CreaturePanel.svelte';
@@ -98,7 +98,8 @@
   $effect(() => {
     let cancelled = false;
     createAppState({ inMemoryStorage }).then((created) => {
-      if (!cancelled) appState = created;
+      if (cancelled) created.destroy();
+      else appState = created;
     });
     return () => {
       cancelled = true;
@@ -184,17 +185,6 @@
   function onModeChange(mode: BattleMode): void {
     appState?.setMode(mode);
     if (mode !== 'play') showRoundSheet = false;
-  }
-
-  /** "Open an example win / wipe / withdrawal", and "open an aborted fight" (spec §8.4, ticket
-   *  13): reproduces fight `fightIndex` of the finished run from `runSeed + index` and drops the
-   *  user into `play` on it, ready to step through what actually happened. */
-  function onOpenExampleFight(_outcome: BattleOutcome, fightIndex: number): void {
-    const state = appState;
-    if (state === null || state.lastRun === null) return;
-    const seed = deriveFightSeed(state.lastRun.runSeed, fightIndex);
-    state.editConfig((config) => reseed(config, seed));
-    state.setMode('play');
   }
 
   // -------------------------------------------------------------------------
@@ -285,13 +275,15 @@
     appState?.setSetting(key, value);
   }
 
+  // Reactive, so `system` follows the OS switching theme while the app is open.
+  const prefersDark = new MediaQuery('(prefers-color-scheme: dark)');
   const themeDataAttr = $derived.by(() => {
     if (requestedTheme === 'leather') return 'leather';
     if (requestedTheme === 'parchment') return '';
     const theme = appState?.settings.theme ?? 'system';
     if (theme === 'dark') return 'leather';
     if (theme === 'light') return '';
-    return (window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false) ? 'leather' : '';
+    return prefersDark.current ? 'leather' : '';
   });
 
   const textSizePx = $derived(
@@ -392,7 +384,7 @@
       {onModeChange}
       onRun={() => state.runManual()}
       onStop={() => state.cancelRun()}
-      {onOpenExampleFight}
+      onOpenExampleFight={(fightIndex) => state.openExampleFight(fightIndex)}
     />
 
     <section class="flex flex-col gap-4">
@@ -459,7 +451,7 @@
           onStep={(answer, at) => state.step(answer, at)}
           onEditBattleState={(updater) => state.editBattleState(updater)}
           onStepBack={() => state.stepBack()}
-          onNameFight={(name) => void state.nameFinishedFight(name)}
+          onNameFight={(name) => state.nameFinishedFight(name)}
         />
       {:else}
         <HeroRoster

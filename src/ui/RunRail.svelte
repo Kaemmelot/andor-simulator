@@ -55,7 +55,8 @@
     onModeChange: (mode: BattleMode) => void;
     onRun: () => void;
     onStop: () => void;
-    onOpenExampleFight: (outcome: BattleOutcome, fightIndex: number) => void;
+    /** Opens fight `fightIndex` of the last run in `play` (spec §8.4). */
+    onOpenExampleFight: (fightIndex: number) => void;
   } = $props();
 
   const report = $derived(aggregate === null ? null : toReport(aggregate, heroes));
@@ -85,7 +86,7 @@
     if (report === null || lastRun === null) return;
     const index = report.firstFightIndex[outcome];
     if (index === null) return;
-    onOpenExampleFight(outcome, index);
+    onOpenExampleFight(index);
   }
 </script>
 
@@ -250,7 +251,7 @@
           <button
             type="button"
             class="selector-tab"
-            disabled={report.firstFightIndex[button.outcome] === null}
+            disabled={stale || running || report.firstFightIndex[button.outcome] === null}
             onclick={() => openExample(button.outcome)}
           >
             {button.label()}

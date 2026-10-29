@@ -195,7 +195,10 @@
         increaseLabel={m.numberfield_increase({ field: m.modifier_strength_label() })}
         onchange={(v) => onUpdate((c) => ({ ...c, strModifier: v }))}
       />
-      <HelpButton label={m.modifier_help_label()} text={m.modifier_help_text()} />
+      <HelpButton
+        label={m.modifier_help_label({ field: m.modifier_strength_label() })}
+        text={m.modifier_help_text()}
+      />
     </div>
     <div class="flex items-end gap-2">
       <NumberField
@@ -207,7 +210,10 @@
         increaseLabel={m.numberfield_increase({ field: m.modifier_willpower_label() })}
         onchange={(v) => onUpdate((c) => ({ ...c, wpModifier: v }))}
       />
-      <HelpButton label={m.modifier_help_label()} text={m.modifier_help_text()} />
+      <HelpButton
+        label={m.modifier_help_label({ field: m.modifier_willpower_label() })}
+        text={m.modifier_help_text()}
+      />
     </div>
   </div>
 </div>

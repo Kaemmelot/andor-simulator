@@ -76,9 +76,12 @@
   </div>
 
   <div class="flex flex-col gap-1">
-    <span class="text-sm text-(--color-ink-soft)">{m.settings_manual_fight_count_label()}</span>
+    <label for="settings-fight-count" class="text-sm text-(--color-ink-soft)"
+      >{m.settings_manual_fight_count_label()}</label
+    >
     <div class="flex flex-wrap items-center gap-2">
       <select
+        id="settings-fight-count"
         class="native-select"
         value={String(settings.manualFightCount)}
         onchange={(e) => onSetSetting('manualFightCount', Number(e.currentTarget.value))}
@@ -100,27 +103,19 @@
   </div>
 
   <div class="flex flex-col gap-1">
-    <span class="text-sm text-(--color-ink-soft)">{m.settings_precision_label()}</span>
-    <div class="flex flex-wrap items-center gap-2">
-      <select
-        class="native-select"
-        value={String(settings.autoRunPrecision)}
-        onchange={(e) => onSetSetting('autoRunPrecision', Number(e.currentTarget.value))}
-      >
-        {#each TARGET_PRECISION_LADDER as rung (rung)}
-          <option value={String(rung)}>{(rung * 100).toFixed(1)}</option>
-        {/each}
-      </select>
-      <NumberField
-        value={Math.round(settings.autoRunPrecision * 100)}
-        min={1}
-        max={50}
-        label={m.settings_precision_label()}
-        decreaseLabel={m.numberfield_decrease({ field: m.settings_precision_label() })}
-        increaseLabel={m.numberfield_increase({ field: m.settings_precision_label() })}
-        onchange={(v) => onSetSetting('autoRunPrecision', v / 100)}
-      />
-    </div>
+    <label for="settings-precision" class="text-sm text-(--color-ink-soft)"
+      >{m.settings_precision_label()}</label
+    >
+    <select
+      id="settings-precision"
+      class="native-select"
+      value={String(settings.autoRunPrecision)}
+      onchange={(e) => onSetSetting('autoRunPrecision', Number(e.currentTarget.value))}
+    >
+      {#each TARGET_PRECISION_LADDER as rung (rung)}
+        <option value={String(rung)}>{(rung * 100).toFixed(1)}</option>
+      {/each}
+    </select>
   </div>
 
   <div class="flex flex-col gap-1">
@@ -134,9 +129,12 @@
       {#if delayIsOff}({m.settings_delay_off()}){/if}
     </label>
     {#if !delayIsOff}
-      <span class="text-sm text-(--color-ink-soft)">{m.settings_delay_label()}</span>
+      <label for="settings-delay" class="text-sm text-(--color-ink-soft)"
+        >{m.settings_delay_label()}</label
+      >
       <div class="flex flex-wrap items-center gap-2">
         <select
+          id="settings-delay"
           class="native-select"
           value={String(delayValue)}
           onchange={(e) => onSetSetting('autoRunDelayMs', Number(e.currentTarget.value))}
@@ -170,9 +168,12 @@
   />
 
   <div class="flex flex-col gap-1">
-    <span class="text-sm text-(--color-ink-soft)">{m.settings_seed_label()}</span>
+    <label for="settings-seed" class="text-sm text-(--color-ink-soft)"
+      >{m.settings_seed_label()}</label
+    >
     <div class="flex flex-wrap items-center gap-2">
       <input
+        id="settings-seed"
         type="text"
         class="text-input nums"
         value={seedDisplay}

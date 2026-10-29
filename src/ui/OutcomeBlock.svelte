@@ -25,7 +25,8 @@
     finalState: BattleState;
     fightStartState: BattleState;
     autosaveId: number | null;
-    onNameFight: (name: string) => void;
+    /** Resolves to whether the name was saved. */
+    onNameFight: (name: string) => Promise<boolean>;
   } = $props();
 
   const summary = $derived(summarizeOutcome(finalState, fightStartState));
@@ -38,22 +39,22 @@
   };
 
   // A fresh autosave id (a new fight ending) reopens the name field rather than leaving a
-  // previous fight's "saved" confirmation on screen.
+  // previous fight's "saved" confirmation on screen. The id going to `null` is not one: that is
+  // the rename itself succeeding, and the confirmation must stay.
   let name = $state('');
   let named = $state(false);
   let lastAutosaveId = $state(untrack(() => autosaveId));
   $effect(() => {
-    if (autosaveId !== lastAutosaveId) {
+    if (autosaveId !== null && autosaveId !== lastAutosaveId) {
       lastAutosaveId = autosaveId;
       name = '';
       named = false;
     }
   });
 
-  function submitName(): void {
+  async function submitName(): Promise<void> {
     if (name.trim() === '') return;
-    onNameFight(name.trim());
-    named = true;
+    named = await onNameFight(name.trim());
   }
 </script>
 
@@ -85,7 +86,7 @@
       class="flex flex-wrap gap-2"
       onsubmit={(e) => {
         e.preventDefault();
-        submitName();
+        void submitName();
       }}
     >
       <label class="flex flex-1 flex-col gap-1">

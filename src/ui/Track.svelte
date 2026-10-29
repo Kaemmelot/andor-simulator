@@ -13,7 +13,8 @@
    * The printed board's willpower and strength strip (spec §13.2, §13.10) — interactive, and the
    * only control for either value: no −/+ steppers beside it, no meter-plus-number-field variant.
    * `role="slider"`, one tab stop; the individual cells are pointer/tap targets only and stay out
-   * of the tab order.
+   * of the tab order. A cell sets its value on `click`, not `pointerdown`, so a thumb that lands on
+   * the strip to scroll the page scrolls it instead.
    *
    * Carries no domain knowledge of its own — `bands` (die-count colouring), `legend` (the written
    * key) and `valueText` (the localized `aria-valuetext`) are all supplied by the caller. Willpower
@@ -111,7 +112,7 @@
     }
   }
 
-  function onCellPointerDown(cell: number): void {
+  function onCellClick(cell: number): void {
     clearDigitBuffer();
     commit(cell);
   }
@@ -142,7 +143,7 @@
             class:unselectable={!selectable}
             style:background={selectable ? bandColorForCell(cell, bands) : undefined}
             aria-hidden="true"
-            onpointerdown={selectable ? () => onCellPointerDown(cell) : undefined}
+            onclick={selectable ? () => onCellClick(cell) : undefined}
           >
             {cell}
           </div>
@@ -197,7 +198,6 @@
     font-size: var(--text-sm);
     font-variant-numeric: tabular-nums;
     cursor: pointer;
-    touch-action: none;
     user-select: none;
   }
 

@@ -179,11 +179,6 @@
       describedBy={strengthIssue ? `${kind}-strength-issue` : undefined}
       onchange={(v) => updateHero((h) => ({ ...h, strength: v }))}
     />
-    {#if hero.strModifier !== 0}
-      <p class="nums text-sm">
-        <strong>{hero.strModifier > 0 ? '+' : ''}{hero.strModifier}</strong>
-      </p>
-    {/if}
     <div class="flex items-end gap-2">
       <NumberField
         value={hero.strModifier}
@@ -194,7 +189,10 @@
         increaseLabel={m.numberfield_increase({ field: m.modifier_strength_label() })}
         onchange={(v) => updateHero((h) => ({ ...h, strModifier: v }))}
       />
-      <HelpButton label={m.modifier_help_label()} text={m.modifier_help_text()} />
+      <HelpButton
+        label={m.modifier_help_label({ field: m.modifier_strength_label() })}
+        text={m.modifier_help_text()}
+      />
     </div>
     {#if strengthIssue}
       <p id="{kind}-strength-issue" class="text-xs text-(--color-wax)">
@@ -221,11 +219,6 @@
       describedBy={willpowerIssue ? `${kind}-willpower-issue` : undefined}
       onchange={(v) => updateHero((h) => ({ ...h, currentWillpower: v }))}
     />
-    {#if hero.wpModifier !== 0}
-      <p class="nums text-sm">
-        <strong>{hero.wpModifier > 0 ? '+' : ''}{hero.wpModifier}</strong>
-      </p>
-    {/if}
     <div class="flex items-end gap-2">
       <NumberField
         value={hero.wpModifier}
@@ -236,7 +229,10 @@
         increaseLabel={m.numberfield_increase({ field: m.modifier_willpower_label() })}
         onchange={(v) => updateHero((h) => ({ ...h, wpModifier: v }))}
       />
-      <HelpButton label={m.modifier_help_label()} text={m.modifier_help_text()} />
+      <HelpButton
+        label={m.modifier_help_label({ field: m.modifier_willpower_label() })}
+        text={m.modifier_help_text()}
+      />
     </div>
     {#if willpowerIssue}
       <p id="{kind}-willpower-issue" class="text-xs text-(--color-wax)">
@@ -347,7 +343,7 @@
             aria-pressed={held}
             aria-label={held
               ? m.herb_slot_release({ item: herbSlotLabel(slot.id) })
-              : m.herb_slot_take({ hero: label })}
+              : m.herb_slot_take({ item: herbSlotLabel(slot.id), hero: label })}
             onclick={() => toggleHerbSlot(slot.id, held)}
           >
             <span class="em" aria-hidden="true">{ITEM_EMOJI.herb}</span>

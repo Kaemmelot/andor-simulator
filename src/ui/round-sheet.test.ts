@@ -9,7 +9,7 @@ import {
   type RoundProgressHero,
   step,
 } from '../engine';
-import { createDefaultBattleState } from '../state';
+import { createAppState, createDefaultBattleState } from '../state';
 import {
   activeRowHero,
   answersForRound,
@@ -737,6 +737,50 @@ describe('answersForRound and frozenRoundFrom (spec §10.12, ticket 17)', () => 
     expect(rebuilt.heroes).toBe(round0.heroes);
     expect(answersForRound(round2.state.log, 1).length).toBeGreaterThan(0);
     expect(answersForRound(round2.state.log, 2).length).toBeGreaterThan(0);
+  });
+
+  it('rebuilds a round the table corrected a die in with that correction, off AppState`s own snapshots', async () => {
+    const base = makeState();
+    const round0: BattleState = {
+      ...base,
+      creature: { ...base.creature, health: { unit: 'willpower', current: 999 } },
+    };
+    const uncorrected = playRoundToEnd(round0).roundProgress;
+    const natural = uncorrected.heroes.find((h) => h.hero === 'warrior')!.diceFaces[0]!;
+    const corrected = natural === 6 ? 1 : 6;
+
+    const appState = await createAppState({
+      inMemoryStorage: true,
+      workerClient: { run: () => 1, cancel() {}, subscribe: () => () => {} },
+      createDefaultState: () => round0,
+    });
+    try {
+      appState.setMode('play');
+      let result = appState.step();
+      // The first die of the round is the warrior's (draw index 0); correct it mid-round, the way
+      // the round sheet's die train does.
+      appState.editBattleState((s) => ({
+        ...s,
+        roundDieOverrides: [{ value: corrected, replacedValue: natural }],
+      }));
+      while (result.kind === 'awaiting') {
+        result = appState.step(defaultAnswerFor(result.at));
+      }
+      expect(appState.battleState.round).toBe(1);
+
+      const rebuilt = frozenRoundFrom(appState.snapshots[0]!, 1, appState.battleState.log);
+      expect(rebuilt.progress).toEqual(result.roundProgress);
+      expect(rebuilt.progress.heroes.find((h) => h.hero === 'warrior')!.diceFaces[0]).toBe(
+        corrected,
+      );
+      // The correction is a record of round 1 only: `snapshots[0]` doubles as the round-0
+      // document, and neither an odds run nor a rewind may start from the table's dice.
+      expect(appState.configState.roundDieOverrides).toEqual([]);
+      appState.stepBack();
+      expect(appState.battleState.roundDieOverrides).toEqual([]);
+    } finally {
+      appState.destroy();
+    }
   });
 
   it('throws when the log does not carry enough answers to finish the round', () => {

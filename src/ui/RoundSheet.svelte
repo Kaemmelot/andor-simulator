@@ -77,8 +77,9 @@
     onEditBattleState: (updater: (state: BattleState) => BattleState) => void;
     /** Step back a round, unbounded (spec §10.10). */
     onStepBack: () => void;
-    /** Promotes the battle-end autosave to a named entry (spec §10.13). */
-    onNameFight: (name: string) => void;
+    /** Promotes the battle-end autosave to a named entry (spec §10.13); resolves to whether the
+     *  name was saved. */
+    onNameFight: (name: string) => Promise<boolean>;
     /** `null` once nothing is promotable — before any battle has ended, or after anything else
      *  has mutated the session (spec §10.13, §14.7). */
     finishedFightAutosaveId: number | null;
@@ -215,8 +216,8 @@
 
   /** This round's temporary modifiers for `hero` (spec §10.6's "each hero's temporary modifier"):
    *  the round's own progress where it has any — a herb spent this round is already in
-   *  `strModifier` there — falling back to the round-start values a config edit put on him. */
-  /** Shared by the live head (`progress`) and a past round's log entry (`past.progress`) — both
+   *  `strModifier` there — falling back to the round-start values a config edit put on him.
+   *  Shared by the live head (`progress`) and a past round's log entry (`past.progress`) — both
    *  read the same `RoundProgressHero.wpModifier`/`strModifier`, captured before `RCLOSE` clears
    *  them, so this is one function rather than a live version and a log version. */
   function modifiersOf(

@@ -4,7 +4,14 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_DEBOUNCE_MS, UPDATED_ELSEWHERE_NOTE_MS } from '../config';
-import type { Answer, BattleState } from '../engine';
+import {
+  type Answer,
+  type BattleState,
+  type StepResult,
+  deriveFightSeed,
+  reseed,
+  step,
+} from '../engine';
 import { policy } from '../engine/policy';
 import { createDefaultBattleState } from './bootstrap';
 import { createAppState } from './app-state.svelte';
@@ -61,6 +68,7 @@ function makeFakeStorage() {
         return record === undefined ? undefined : { record, warnings: [], readOnly: false };
       },
       async rename(id, name) {
+        if (failHistorySaves) throw new Error('disk full');
         const entry = history.find((e) => e.id === id);
         if (entry) entry.name = name;
       },
@@ -711,7 +719,7 @@ describe('the battle-end autosave and naming it (spec §10.13, §14.7, ticket 17
     expect(saved?.record.origin).toBe('auto');
     expect(saved?.record.name).toBeNull();
 
-    await appState.nameFinishedFight('the gor at the bridge');
+    expect(await appState.nameFinishedFight('the gor at the bridge')).toBe(true);
     expect(appState.finishedFightAutosaveId).toBeNull();
     const renamed = await storage.history.get(id!);
     expect(renamed?.record.name).toBe('the gor at the bridge');
@@ -719,6 +727,23 @@ describe('the battle-end autosave and naming it (spec §10.13, §14.7, ticket 17
     expect((await storage.history.list()).filter((e) => e.record.origin === 'auto')).toHaveLength(
       1,
     );
+  });
+
+  it('reports a failed rename instead of claiming the fight was named', async () => {
+    const { appState, fake } = await setup();
+    appState.setMode('autopilot');
+    let result = appState.autopilotStep();
+    for (let guard = 0; guard < 200 && result.kind !== 'done'; guard += 1) {
+      result = appState.autopilotStep();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(appState.finishedFightAutosaveId).not.toBeNull();
+
+    fake.failHistorySaves();
+    expect(await appState.nameFinishedFight('the gor at the bridge')).toBe(false);
+    expect(appState.saveFailed).toBe(true);
+    // Still promotable: the user can try again once the disk has room.
+    expect(appState.finishedFightAutosaveId).not.toBeNull();
   });
 
   it('clears the pointer once anything else mutates the session', async () => {
@@ -733,6 +758,124 @@ describe('the battle-end autosave and naming it (spec §10.13, §14.7, ticket 17
 
     appState.setMode('odds');
     expect(appState.finishedFightAutosaveId).toBeNull();
+  });
+});
+
+/** Plays the live battle to its end, answering every decision with the auto-policy. */
+function playToEnd(appState: { battleState: BattleState; step(answer?: Answer): StepResult }) {
+  for (let guard = 0; guard < 200 && appState.battleState.outcome === null; guard += 1) {
+    let result = appState.step();
+    while (result.kind === 'awaiting') result = appState.step(policy(result.at, result.state));
+  }
+}
+
+/** Fight `index` exactly as the worker plays it (`simulateOneFight`): the run's template,
+ *  reseeded from the run seed, every decision answered by the auto-policy. */
+function workerFight(template: BattleState, runSeed: number, index: number): BattleState {
+  let result = step(reseed(template, deriveFightSeed(runSeed, index)));
+  while (result.kind !== 'done') {
+    result =
+      result.kind === 'ready'
+        ? step(result.state)
+        : step(result.state, policy(result.at, result.state));
+  }
+  return result.state;
+}
+
+describe('opening an example fight (spec §8.4)', () => {
+  it('opens exactly the fight the worker ran, even after an earlier fight left snapshots behind', async () => {
+    const { appState, worker } = await setup();
+    appState.editConfig((s) => ({
+      ...s,
+      creature: { ...s.creature, health: { unit: 'willpower', current: 999 } },
+    }));
+    // An earlier fight, one round in: `snapshots[0]` now holds the round-0 document.
+    appState.setMode('play');
+    let result = appState.step();
+    while (result.kind === 'awaiting') result = appState.step(policy(result.at, result.state));
+    expect(appState.snapshots.length).toBeGreaterThan(0);
+
+    appState.setMode('odds');
+    appState.runManual();
+    const { runId, state: template } = worker.runs.at(-1)!;
+    worker.emit({
+      type: 'done',
+      runId,
+      aggregate: makeAggregate(),
+      fightsRun: 100,
+      reason: 'cap',
+      runSeed: template.seed,
+      elapsedMs: 5,
+    });
+
+    appState.openExampleFight(3);
+    expect(appState.mode).toBe('play');
+    expect(appState.battleState.round).toBe(0);
+    expect(appState.snapshots).toEqual([]);
+
+    const expected = workerFight(template, template.seed, 3);
+    playToEnd(appState);
+    expect(appState.battleState.outcome).toBe(expected.outcome);
+    expect(appState.battleState.round).toBe(expected.round);
+    expect(appState.battleState.heroes).toEqual(expected.heroes);
+  });
+
+  it('continues a live fight mid-round exactly as the worker did, adding no snapshot', async () => {
+    const { appState, worker } = await setup();
+    appState.editConfig((s) => ({
+      ...s,
+      creature: { ...s.creature, health: { unit: 'willpower', current: 999 } },
+    }));
+    appState.setMode('play');
+    let result = appState.step();
+    while (result.kind === 'awaiting') result = appState.step(policy(result.at, result.state));
+    // Into round 2, one decision answered: the run continues from this half-played round.
+    result = appState.step();
+    if (result.kind !== 'awaiting') throw new Error('expected a pending decision');
+    appState.step(policy(result.at, result.state));
+    expect(appState.battleState.roundAnswers).toHaveLength(1);
+    const snapshotsBefore = appState.snapshots.length;
+
+    appState.runManual();
+    const { runId, state: template } = worker.runs.at(-1)!;
+    worker.emit({
+      type: 'done',
+      runId,
+      aggregate: makeAggregate(),
+      fightsRun: 100,
+      reason: 'cap',
+      runSeed: template.seed,
+      elapsedMs: 5,
+    });
+
+    appState.openExampleFight(2);
+    // Resuming the half-played round must not take it for a fresh round and snapshot it again.
+    appState.step();
+    expect(appState.snapshots).toHaveLength(snapshotsBefore);
+    const expected = workerFight(template, template.seed, 2);
+    playToEnd(appState);
+    expect(appState.battleState.outcome).toBe(expected.outcome);
+    expect(appState.battleState.round).toBe(expected.round);
+    expect(appState.battleState.heroes).toEqual(expected.heroes);
+  });
+
+  it("does nothing once the run's numbers are stale", async () => {
+    const { appState, worker } = await setup();
+    appState.runManual();
+    const { runId, state: template } = worker.runs.at(-1)!;
+    worker.emit({
+      type: 'done',
+      runId,
+      aggregate: makeAggregate(),
+      fightsRun: 100,
+      reason: 'cap',
+      runSeed: template.seed,
+      elapsedMs: 5,
+    });
+    appState.editConfig((s) => ({ ...s, dieTrainWaits: true }));
+
+    appState.openExampleFight(0);
+    expect(appState.mode).toBe('odds');
   });
 });
 

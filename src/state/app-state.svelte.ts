@@ -17,6 +17,7 @@ import {
   type Issue,
   type LogEntry,
   type StepResult,
+  deriveFightSeed,
   hasBlockingError as computeHasBlockingError,
   reseed,
   step as engineStep,
@@ -145,8 +146,13 @@ export interface AppState {
   stepBack(): void;
   /** Promotes the autosave `finishedFightAutosaveId` points at (spec §10.13, §14.7) — a rename,
    *  not a second entry. No-op once nothing is pointed at (the id is cleared by any further
-   *  mutation). */
-  nameFinishedFight(name: string): Promise<void>;
+   *  mutation). Resolves to whether the rename was saved; a failure sets `saveFailed` and keeps
+   *  the entry promotable, so the user can try again. */
+  nameFinishedFight(name: string): Promise<boolean>;
+  /** Opens fight `fightIndex` of the last run in `play` (spec §8.4): exactly the fight the worker
+   *  played, i.e. the run's template reseeded from `runSeed + index`. No-op while a run is going or
+   *  once its numbers are stale — the index would then point into a different run or setup. */
+  openExampleFight(fightIndex: number): void;
   /** Draws a fresh run seed and starts a manual run (spec §11.7, §12.1) — the only user action
    *  that ever draws one mid-session. No-op while `hasBlockingError`. */
   runManual(): void;
@@ -192,6 +198,15 @@ function makeLiveRecordShape(source: {
     aggregate: source.aggregate,
     marginalNotes: source.marginalNotes,
   };
+}
+
+/** A round-boundary snapshot as a state to continue from. A committed round's die overrides stay
+ *  on its snapshot only so the log can replay that round (`AppState.step`); `snapshots[0]` doubles
+ *  as the round-0 document, and neither an odds run nor a rewind may start from the table's dice. */
+function asLiveState(snapshot: BattleState): BattleState {
+  return snapshot.roundDieOverrides.length === 0
+    ? snapshot
+    : { ...snapshot, roundDieOverrides: [] };
 }
 
 /** `state.roundAnswers` already carries this round's replay-worth of answers (spec §5.3): a
@@ -313,7 +328,8 @@ class AppStateImpl implements AppState {
     return this.#lastRun;
   }
   get configState(): BattleState {
-    return this.#snapshots[0] ?? this.#battleState;
+    const first = this.#snapshots[0];
+    return first === undefined ? this.#battleState : asLiveState(first);
   }
   get issues(): Issue[] {
     return validate(this.#runSourceState());
@@ -644,6 +660,15 @@ class AppStateImpl implements AppState {
     if (result.kind !== 'awaiting') {
       this.#decisionLog = result.state.log;
       this.#pendingAnswers = [];
+      // The commit wipes the round's die overrides, and its snapshot predates them: keep them on
+      // the snapshot, or the log's replay of this round (`frozenRoundFrom`) rolls the app's dice
+      // instead of the table's. Only the replay reads them there — see `asLiveState`.
+      if (baseState.roundDieOverrides.length > 0) {
+        const last = this.#snapshots.length - 1;
+        const next = [...this.#snapshots];
+        next[last] = { ...next[last]!, roundDieOverrides: baseState.roundDieOverrides };
+        this.#snapshots = next;
+      }
     }
 
     return this.#finishStep(result);
@@ -692,7 +717,7 @@ class AppStateImpl implements AppState {
     const restored = this.#snapshots[this.#snapshots.length - 1]!;
     const reopenedRound = restored.round + 1;
     this.#snapshots = this.#snapshots.slice(0, -1);
-    this.#battleState = restored;
+    this.#battleState = asLiveState(restored);
     this.#currentDecisionPoint = null;
     this.#pendingAnswers = [];
     this.#decisionLog = restored.log;
@@ -718,11 +743,39 @@ class AppStateImpl implements AppState {
 
   /** Promotes the battle-end autosave to a named entry (spec §10.13) — a rename, exactly
    *  `renameHistoryEntry`'s own "nothing else changes" (spec §14.7), never a second entry. */
-  async nameFinishedFight(name: string): Promise<void> {
+  async nameFinishedFight(name: string): Promise<boolean> {
     const id = this.#lastAutosaveId;
-    if (id === null) return;
-    await this.#storage.history.rename(id, name);
+    if (id === null) return false;
+    try {
+      await this.#storage.history.rename(id, name);
+    } catch {
+      this.#saveFailed = true;
+      return false;
+    }
     this.#lastAutosaveId = null;
+    return true;
+  }
+
+  openExampleFight(fightIndex: number): void {
+    const lastRun = this.#lastRun;
+    if (lastRun === null || this.#run.kind === 'running') return;
+    if (this.#aggregate?.staleness !== 'current') return;
+    this.#beforeMutate();
+    const fight = reseed(this.#runSourceState(), deriveFightSeed(lastRun.runSeed, fightIndex));
+    // `odds` ran from the round-0 document, so the example is a fresh fight and whatever earlier
+    // fight the snapshots still hold goes. A live fight's run continued from where it stood, so
+    // its past rounds stay.
+    if (this.#mode === 'odds') {
+      this.#snapshots = [];
+      this.#pendingAnswers = [];
+      this.#decisionLog = fight.log;
+      this.#winChanceTrace = [];
+      this.#marginalNotes = [];
+    }
+    this.#battleState = fight;
+    this.#currentDecisionPoint = resumeDecisionPoint(fight);
+    this.#mode = 'play';
+    this.#afterMutation();
   }
 
   // -------------------------------------------------------------------------
