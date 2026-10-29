@@ -2083,9 +2083,9 @@ silent adoption with the previous live state discarded.
 
 One database `andor`, **four stores**:
 
-- **`live`** — a single record at the fixed key `'live'`: `BattleState`, the snapshot list, this round's
-  answers, the decision log, the win-chance trace, the last aggregate, the current mode, and `appVersion`
-  (= last written by). Overwritten every step.
+- **`live`** — a single record at the fixed key `'live'`: `BattleState` (which carries this round's
+  answers and the decision log), the snapshot list, the win-chance trace, the last aggregate, the current
+  mode, and `appVersion` (= last written by). Overwritten every step.
 - **`history`** — key `id`, `autoIncrement`. Monotonic, so "newest" needs no timestamp comparison and two
   saves in the same millisecond cannot collide. Indexes: `savedAt`, compound `[mode, savedAt]` for the
   filter, compound `[origin, savedAt]` for eviction.

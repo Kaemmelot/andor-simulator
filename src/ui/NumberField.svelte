@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { m } from '../i18n';
   import { clampToField, parseFieldText, stepField } from './number-field';
 
   /**
@@ -19,8 +20,6 @@
     max,
     step = 1,
     label,
-    decreaseLabel,
-    increaseLabel,
     invalid = false,
     disabled = false,
     describedBy,
@@ -31,8 +30,6 @@
     max: number;
     step?: number;
     label: string;
-    decreaseLabel: string;
-    increaseLabel: string;
     invalid?: boolean;
     /** Read-only rather than absent — a frozen round sheet (spec §10.5) still shows its round
      *  number, it just cannot be retyped. `aria-disabled` on the spinbutton, `disabled` on the
@@ -44,6 +41,8 @@
 
   const uid = $props.id();
   const labelId = `${uid}-numberfield-label`;
+  const decreaseLabel = $derived(m.numberfield_decrease({ field: label }));
+  const increaseLabel = $derived(m.numberfield_increase({ field: label }));
 
   // The input is a controlled text field: `localText` is what the user is typing, `value` is the
   // last committed number. `null` means "not editing" — `text` then just reflects `value`, which

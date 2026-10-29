@@ -40,6 +40,7 @@ export {
   loadBattleState,
   playRound,
   reseed,
+  roundDecisions,
   step,
 } from './battle';
 

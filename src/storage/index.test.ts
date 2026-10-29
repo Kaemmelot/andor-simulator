@@ -80,7 +80,7 @@ describe('openStorage', () => {
       mode: 'odds',
       state: { ...makeState(), schemaVersion: '0.5.0', obsoleteField: 'from an ancient build' },
       snapshots: [],
-      // `decisionLog`, `winChanceTrace`, `aggregate` and `run` are simply
+      // `winChanceTrace`, `aggregate` and `run` are simply
       // absent, as they would be from a build that predates them.
     };
 

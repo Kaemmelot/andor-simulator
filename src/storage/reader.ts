@@ -36,7 +36,6 @@ function asRecordOrNull<T>(value: unknown): T | null {
 interface CommonFields {
   state: BattleState;
   snapshots: BattleState[];
-  decisionLog: HistoryEntry['decisionLog'];
   winChanceTrace: TracePoint[];
   aggregate: StoredAggregate | null;
   marginalNotes: MarginalNote[];
@@ -63,7 +62,6 @@ function loadCommonFields(record: Record<string, unknown>): CommonFields {
   return {
     state,
     snapshots,
-    decisionLog: asArray(record.decisionLog) as HistoryEntry['decisionLog'],
     winChanceTrace: asArray(record.winChanceTrace) as TracePoint[],
     aggregate: asRecordOrNull<StoredAggregate>(record.aggregate),
     marginalNotes: asArray(record.marginalNotes) as MarginalNote[],
@@ -95,7 +93,6 @@ export function loadHistoryEntry(raw: unknown): LoadedRecord<HistoryEntry> {
     mode: loadMode(record.mode),
     state: common.state,
     snapshots: common.snapshots,
-    decisionLog: common.decisionLog,
     winChanceTrace: common.winChanceTrace,
     aggregate: common.aggregate,
     marginalNotes: common.marginalNotes,
@@ -117,7 +114,6 @@ export function loadLiveRecord(raw: unknown): LoadedRecord<LiveRecord> | undefin
     mode: loadMode(record.mode),
     state: common.state,
     snapshots: common.snapshots,
-    decisionLog: common.decisionLog,
     winChanceTrace: common.winChanceTrace,
     aggregate: common.aggregate,
     marginalNotes: common.marginalNotes,

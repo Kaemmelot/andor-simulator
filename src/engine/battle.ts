@@ -440,18 +440,36 @@ export function wouldKnockOut(
   return hero.currentWillpower - Math.max(0, loss - Math.max(0, hero.wpModifier)) <= 0;
 }
 
+/** Takes `loss` off this hero the way `R6` does — the willpower buffer absorbs first, then the
+ *  persistent pool, which never drops below 0. */
+function applyLoss(hero: HeroState, loss: number): void {
+  const bufferAbsorbs = Math.min(Math.max(0, hero.wpModifier), loss);
+  hero.wpModifier -= bufferAbsorbs;
+  hero.currentWillpower = Math.max(0, hero.currentWillpower - (loss - bufferAbsorbs));
+}
+
+function allyBonusOf(allies: { thorald: boolean; dwarves: boolean }): number {
+  return (allies.thorald ? 4 : 0) + (allies.dwarves ? 4 : 0);
+}
+
 // ---------------------------------------------------------------------------
 // The round loop (spec §5.4)
 // ---------------------------------------------------------------------------
 
+/** What `runRound` hands back; the heroes, creature, PRNG and log it played are on the loop. */
 interface RoundResult {
-  heroes: HeroState[];
-  creature: CreatureState;
-  prngState: PrngState;
-  log: LogEntry[];
   outcome: BattleOutcome | null;
   /** The round as played — see `StepResult`. */
   roundProgress: RoundProgress;
+}
+
+interface HeroRoll {
+  /** His kept dice, and where they start in draw order. */
+  faces: number[];
+  die: Die;
+  startIndex: number;
+  /** `null` until a brew he is offered has been answered. */
+  dieValue: number | null;
 }
 
 interface RoundLoopState {
@@ -462,13 +480,8 @@ interface RoundLoopState {
   round: number;
   log: LogEntry[];
   wizardFlipUsed: boolean;
-  /** Resolved die value per hero, filled in as `R3` walks the hero order. */
-  dieValues: Map<HeroKind, number>;
-  /** His kept dice and where they start in draw order (spec §10.7's die train) — set together,
-   *  right when `R3` settles a hero's row, alongside `dieValues`. */
-  diceFaces: Map<HeroKind, number[]>;
-  diceFacesDie: Map<HeroKind, Die>;
-  diceFacesStartIndex: Map<HeroKind, number>;
+  /** Each hero's roll, set as `R3` settles his row (spec §10.7's die train). */
+  rolls: Map<HeroKind, HeroRoll>;
   /** `null` until `R4` rolls; the creature rolls after every hero (spec §10.8's `creature —`). */
   creatureDieValue: number | null;
   /** This round's overrides, copied in from `BattleState.roundDieOverrides` at the top of `step`
@@ -527,22 +540,25 @@ function helmActiveFor(hero: HeroState): boolean {
 /** The round as it stands right now, for the decision points that need it (spec §7.2, §7.3). */
 function roundProgressOf(loop: RoundLoopState): RoundProgress {
   return {
-    allyBonus: (loop.allies.thorald ? 4 : 0) + (loop.allies.dwarves ? 4 : 0),
+    allyBonus: allyBonusOf(loop.allies),
     heroes: loop.heroes
       .filter((hero) => hero.participating)
-      .map((hero) => ({
-        hero: hero.kind,
-        strength: hero.strength,
-        strModifier: hero.strModifier,
-        currentWillpower: hero.currentWillpower,
-        wpModifier: hero.wpModifier,
-        helmActive: helmActiveFor(hero),
-        runeStones: hero.items.runeStones,
-        dieValue: loop.dieValues.get(hero.kind) ?? null,
-        diceFaces: loop.diceFaces.get(hero.kind) ?? [],
-        diceFacesDie: loop.diceFacesDie.get(hero.kind) ?? null,
-        diceFacesStartIndex: loop.diceFacesStartIndex.get(hero.kind) ?? null,
-      })),
+      .map((hero) => {
+        const roll = loop.rolls.get(hero.kind);
+        return {
+          hero: hero.kind,
+          strength: hero.strength,
+          strModifier: hero.strModifier,
+          currentWillpower: hero.currentWillpower,
+          wpModifier: hero.wpModifier,
+          helmActive: helmActiveFor(hero),
+          runeStones: hero.items.runeStones,
+          dieValue: roll?.dieValue ?? null,
+          diceFaces: roll?.faces ?? [],
+          diceFacesDie: roll?.die ?? null,
+          diceFacesStartIndex: roll?.startIndex ?? null,
+        };
+      }),
     creature: {
       strength: loop.creature.strength,
       strModifier: loop.creature.strModifier,
@@ -649,139 +665,135 @@ function* rollHeroRow(
   return { die, faces: keptFaces };
 }
 
-function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, Answer> {
-  const { round } = loop;
+/** `R1` for one hero — leave, then pay the hour (spec §5.4 R1, GAME_RULES.md §1.1, §2, §3). */
+function* payForRound(
+  loop: RoundLoopState,
+  hero: HeroState,
+): Generator<DecisionPoint, void, Answer> {
+  const effWp = effectiveWillpower(hero);
+  const forced = effWp <= 0;
+  const overtimeCost = hero.hours > 0 ? 0 : 2;
+  const retreatOptions: RetreatValue[] = forced ? ['leave'] : ['stay', 'leave'];
+  const retreatAnswer = yield* ask(loop, {
+    id: 'DP-RETREAT',
+    round: loop.round,
+    hero: hero.kind,
+    effectiveWillpower: effWp,
+    overtimeCost,
+    roundProgress: roundProgressOf(loop),
+    legalOptions: retreatOptions,
+  });
 
-  // R1 — leave, then pay the hour (spec §5.4 R1, GAME_RULES.md §1.1, §2, §3)
-  for (const hero of loop.heroes) {
-    if (!hero.participating) continue;
-
-    const effWp = effectiveWillpower(hero);
-    const forced = effWp <= 0;
-    const overtimeCost = hero.hours > 0 ? 0 : 2;
-    const retreatOptions: RetreatValue[] = forced ? ['leave'] : ['stay', 'leave'];
-    const retreatAnswer = yield* ask(loop, {
-      id: 'DP-RETREAT',
-      round,
-      hero: hero.kind,
-      effectiveWillpower: effWp,
-      overtimeCost,
-      roundProgress: roundProgressOf(loop),
-      legalOptions: retreatOptions,
-    });
-
-    if (retreatAnswer.value === 'leave') {
-      hero.participating = false;
-      continue;
-    }
-
-    if (hero.hours > 0) {
-      hero.hours -= 1;
-    } else {
-      const canPay = hero.overtime > 0 && effWp > 2;
-      const overtimeOptions: OvertimeValue[] = canPay ? ['pay', 'withdraw'] : ['withdraw'];
-      const overtimeAnswer = yield* ask(loop, {
-        id: 'DP-OVERTIME',
-        round,
-        hero: hero.kind,
-        hoursLeft: hero.hours,
-        overtimeLeft: hero.overtime,
-        willpowerAfterCost: effWp - 2,
-        roundProgress: roundProgressOf(loop),
-        legalOptions: overtimeOptions,
-      });
-
-      if (overtimeAnswer.value === 'withdraw') {
-        hero.participating = false;
-      } else {
-        hero.overtime -= 1;
-        // Legality is gated on effective willpower (spec §5.7), so the cost has to come out the
-        // same way a round loss does — buffer first (GAME_RULES.md: overtime may never take a
-        // hero down to 0), or a large positive wpModifier with low currentWillpower would legally
-        // pay and go negative.
-        const bufferAbsorbs = Math.min(Math.max(0, hero.wpModifier), 2);
-        hero.wpModifier -= bufferAbsorbs;
-        hero.currentWillpower -= 2 - bufferAbsorbs;
-      }
-    }
+  if (retreatAnswer.value === 'leave') {
+    hero.participating = false;
+    return;
   }
 
-  // R2 — nobody left: withdrawal
-  if (!loop.heroes.some((h) => h.participating)) {
-    return {
-      heroes: loop.heroes,
-      creature: loop.creature,
-      prngState: loop.prngState,
-      log: loop.log,
-      outcome: 'withdrawal',
-      // Nobody rolled and the creature never got its turn, so this is an empty sheet by
-      // construction — every `dieValue` here is `null`.
+  if (hero.hours > 0) {
+    hero.hours -= 1;
+    return;
+  }
+  const canPay = hero.overtime > 0 && effWp > 2;
+  const overtimeOptions: OvertimeValue[] = canPay ? ['pay', 'withdraw'] : ['withdraw'];
+  const overtimeAnswer = yield* ask(loop, {
+    id: 'DP-OVERTIME',
+    round: loop.round,
+    hero: hero.kind,
+    hoursLeft: hero.hours,
+    overtimeLeft: hero.overtime,
+    willpowerAfterCost: effWp - 2,
+    roundProgress: roundProgressOf(loop),
+    legalOptions: overtimeOptions,
+  });
+
+  if (overtimeAnswer.value === 'withdraw') {
+    hero.participating = false;
+  } else {
+    hero.overtime -= 1;
+    // Legality is gated on effective willpower (spec §5.7), so the cost has to come out the same
+    // way a round loss does — buffer first (GAME_RULES.md: overtime may never take a hero down to
+    // 0), or a large positive wpModifier with low currentWillpower would legally pay and go
+    // negative.
+    applyLoss(hero, 2);
+  }
+}
+
+/** `R3` for one hero — his roll, then the brew that may double it and the herb on his strength. */
+function* resolveHero(
+  loop: RoundLoopState,
+  hero: HeroState,
+): Generator<DecisionPoint, void, Answer> {
+  const startIndex = loop.drawIndex;
+  const { die, faces } = yield* rollHeroRow(loop, hero);
+  const roll: HeroRoll = { faces, die, startIndex, dieValue: null };
+  loop.rolls.set(hero.kind, roll);
+  const resolvedValue = resolveValue(faces, helmActiveFor(hero));
+
+  let dieValue = resolvedValue;
+  if (hero.items.brewPortions > 0) {
+    const doubledValue = brewDoubledValue(faces);
+    const legalOptions: BrewValue[] = ['drink', 'decline'];
+    const answer = yield* ask(loop, {
+      id: 'DP-BREW',
+      round: loop.round,
+      hero: hero.kind,
+      highestSingle: Math.max(...faces),
+      resolvedValue,
+      doubledValue,
       roundProgress: roundProgressOf(loop),
-    };
+      legalOptions,
+    });
+    if (answer.value === 'drink') {
+      dieValue = doubledValue;
+      hero.items.brewPortions = (hero.items.brewPortions - 1) as 0 | 1 | 2;
+    }
+  }
+  roll.dieValue = dieValue;
+
+  if (hero.items.herbs.length > 0) {
+    const availableTokens = hero.items.herbs.map((token, tokenIndex) => ({
+      tokenIndex,
+      bonus: token.bonus,
+    }));
+    const legalOptions: HerbValue[] = [
+      { decision: 'none' },
+      ...availableTokens.map((token) => ({
+        decision: 'use' as const,
+        tokenIndex: token.tokenIndex,
+      })),
+    ];
+    const answer = yield* ask(loop, {
+      id: 'DP-HERB',
+      round: loop.round,
+      hero: hero.kind,
+      availableTokens,
+      roundProgress: roundProgressOf(loop),
+      legalOptions,
+    });
+    if (answer.value.decision === 'use') {
+      const token = hero.items.herbs[answer.value.tokenIndex];
+      if (token === undefined) throw new Error('battle: herb token index out of range');
+      hero.strModifier += token.bonus;
+      hero.items.herbs.splice(answer.value.tokenIndex, 1);
+    }
+  }
+}
+
+function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, Answer> {
+  // R1 — leave, then pay the hour
+  for (const hero of loop.heroes) {
+    if (hero.participating) yield* payForRound(loop, hero);
+  }
+
+  // R2 — nobody left: withdrawal. Nobody rolled and the creature never got its turn, so this is
+  // an empty sheet by construction — every `dieValue` here is `null`.
+  if (!loop.heroes.some((h) => h.participating)) {
+    return { outcome: 'withdrawal', roundProgress: roundProgressOf(loop) };
   }
 
   // R3 — each participating hero resolves his own roll
-  const heroDieValues = loop.dieValues;
   for (const hero of loop.heroes) {
-    if (!hero.participating) continue;
-
-    const facesStartIndex = loop.drawIndex;
-    const { die: rolledDie, faces } = yield* rollHeroRow(loop, hero);
-    loop.diceFaces.set(hero.kind, faces);
-    loop.diceFacesDie.set(hero.kind, rolledDie);
-    loop.diceFacesStartIndex.set(hero.kind, facesStartIndex);
-    const helmActive = helmActiveFor(hero);
-    const resolvedValue = resolveValue(faces, helmActive);
-
-    let dieValue = resolvedValue;
-    if (hero.items.brewPortions > 0) {
-      const doubledValue = brewDoubledValue(faces);
-      const highest = Math.max(...faces);
-      const legalOptions: BrewValue[] = ['drink', 'decline'];
-      const answer = yield* ask(loop, {
-        id: 'DP-BREW',
-        round,
-        hero: hero.kind,
-        highestSingle: highest,
-        resolvedValue,
-        doubledValue,
-        roundProgress: roundProgressOf(loop),
-        legalOptions,
-      });
-      if (answer.value === 'drink') {
-        dieValue = doubledValue;
-        hero.items.brewPortions = (hero.items.brewPortions - 1) as 0 | 1 | 2;
-      }
-    }
-    heroDieValues.set(hero.kind, dieValue);
-
-    if (hero.items.herbs.length > 0) {
-      const availableTokens = hero.items.herbs.map((token, tokenIndex) => ({
-        tokenIndex,
-        bonus: token.bonus,
-      }));
-      const legalOptions: HerbValue[] = [
-        { decision: 'none' },
-        ...availableTokens.map((token) => ({
-          decision: 'use' as const,
-          tokenIndex: token.tokenIndex,
-        })),
-      ];
-      const answer = yield* ask(loop, {
-        id: 'DP-HERB',
-        round,
-        hero: hero.kind,
-        availableTokens,
-        roundProgress: roundProgressOf(loop),
-        legalOptions,
-      });
-      if (answer.value.decision === 'use') {
-        const token = hero.items.herbs[answer.value.tokenIndex];
-        if (token === undefined) throw new Error('battle: herb token index out of range');
-        hero.strModifier += token.bonus;
-        hero.items.herbs.splice(answer.value.tokenIndex, 1);
-      }
-    }
+    if (hero.participating) yield* resolveHero(loop, hero);
   }
 
   // R4 — the creature rolls (GAME_RULES.md §1.3, §9); it always adds identical dice.
@@ -797,12 +809,11 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
 
   // R5 — the collective battle value (GAME_RULES.md §1.2, §8)
   const participating = loop.heroes.filter((h) => h.participating);
-  const allyBonus = (loop.allies.thorald ? 4 : 0) + (loop.allies.dwarves ? 4 : 0);
   const groupValue =
     participating.reduce(
-      (sum, h) => sum + h.strength + h.strModifier + (heroDieValues.get(h.kind) ?? 0),
+      (sum, h) => sum + h.strength + h.strModifier + (loop.rolls.get(h.kind)?.dieValue ?? 0),
       0,
-    ) + allyBonus;
+    ) + allyBonusOf(loop.allies);
 
   const diff = groupValue - creatureBattleValue;
 
@@ -815,7 +826,7 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
       const legalOptions: ShieldValue[] = ['shield', 'no-shield'];
       const answer = yield* ask(loop, {
         id: 'DP-SHIELD',
-        round,
+        round: loop.round,
         hero: hero.kind,
         lossIfUnshielded: lossAmount,
         wouldKnockOut: wouldKnockOut(hero, lossAmount),
@@ -841,13 +852,8 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
       current: (loop.creature.health as { unit: 'willpower'; current: number }).current - diff,
     };
   } else if (diff < 0) {
-    const lossAmount = -diff;
     for (const hero of participating) {
-      if (shielded.has(hero.kind)) continue;
-      const bufferAbsorbs = Math.min(Math.max(0, hero.wpModifier), lossAmount);
-      hero.wpModifier -= bufferAbsorbs;
-      const remaining = lossAmount - bufferAbsorbs;
-      hero.currentWillpower = Math.max(0, hero.currentWillpower - remaining);
+      if (!shielded.has(hero.kind)) applyLoss(hero, -diff);
     }
   }
 
@@ -880,18 +886,11 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
     outcome = 'creature-defeated';
   } else if (!loop.heroes.some((h) => h.participating)) {
     outcome = 'heroes-defeated';
-  } else if (round >= SAFETY_ROUND_LIMIT) {
+  } else if (loop.round >= SAFETY_ROUND_LIMIT) {
     outcome = 'aborted';
   }
 
-  return {
-    heroes: loop.heroes,
-    creature: loop.creature,
-    prngState: loop.prngState,
-    log: loop.log,
-    outcome,
-    roundProgress,
-  };
+  return { outcome, roundProgress };
 }
 
 // ---------------------------------------------------------------------------
@@ -919,12 +918,14 @@ function cloneCreature(creature: CreatureState): CreatureState {
 
 /**
  * A round's generator, already fast-forwarded through `state.roundAnswers` — the within-round
- * replay `step` and `playRound` share (spec §5.2).
+ * replay `step`, `playRound` and `roundDecisions` share (spec §5.2). `points[i]` is the decision
+ * `roundAnswers[i]` answered.
  */
 function resumeRound(state: BattleState): {
-  round: number;
+  loop: RoundLoopState;
   generator: Generator<DecisionPoint, RoundResult, Answer>;
   cursor: IteratorResult<DecisionPoint, RoundResult>;
+  points: DecisionPoint[];
 } {
   if (state.outcome !== null) {
     throw new Error('battle: step called on a battle that has already ended');
@@ -933,44 +934,46 @@ function resumeRound(state: BattleState): {
     throw new Error('battle: only willpower creatures are supported until ticket 21 (the dragon)');
   }
 
-  const round = state.round + 1;
   const loop: RoundLoopState = {
     heroes: state.heroes.map(cloneHero),
     creature: cloneCreature(state.creature),
     allies: { ...state.allies },
     prngState: state.prngState,
-    round,
+    round: state.round + 1,
     log: [],
     wizardFlipUsed: false,
-    dieValues: new Map(),
-    diceFaces: new Map(),
-    diceFacesDie: new Map(),
-    diceFacesStartIndex: new Map(),
+    rolls: new Map(),
     creatureDieValue: null,
     dieOverrides: state.roundDieOverrides,
     drawIndex: 0,
   };
   const generator = runRound(loop);
 
+  const points: DecisionPoint[] = [];
   let cursor = generator.next();
   for (const priorAnswer of state.roundAnswers) {
     if (cursor.done) {
       throw new Error('battle: more recorded answers than decision points in this round');
     }
+    points.push(cursor.value);
     cursor = generator.next(priorAnswer);
   }
-  return { round, generator, cursor };
+  return { loop, generator, cursor, points };
 }
 
 type CommittedRound = Extract<StepResult, { kind: 'done' | 'ready' }>;
 
-function commitRound(state: BattleState, round: number, result: RoundResult): CommittedRound {
+function commitRound(
+  state: BattleState,
+  loop: RoundLoopState,
+  result: RoundResult,
+): CommittedRound {
   const finalState: BattleState = {
     ...state,
-    heroes: result.heroes,
-    creature: result.creature,
-    prngState: result.prngState,
-    round,
+    heroes: loop.heroes,
+    creature: loop.creature,
+    prngState: loop.prngState,
+    round: loop.round,
     roundAnswers: [],
     // `roundDieOverrides` resets exactly like `roundAnswers`, and for the same reason: both are
     // scratch state for the round *in progress*, not its permanent record. §10.4's "stored…in the
@@ -978,7 +981,7 @@ function commitRound(state: BattleState, round: number, result: RoundResult): Co
     // a decision point (spec §10.4's whole point is that it draws regardless of the table). The
     // override survives on the round's start snapshot, which the log replays it from.
     roundDieOverrides: [],
-    log: [...state.log, ...result.log],
+    log: [...state.log, ...loop.log],
     outcome: result.outcome,
   };
   return result.outcome !== null
@@ -992,7 +995,7 @@ function commitRound(state: BattleState, round: number, result: RoundResult): Co
  * business.
  */
 export function step(state: BattleState, answer?: Answer): StepResult {
-  const { round, generator, cursor: resumed } = resumeRound(state);
+  const { loop, generator, cursor: resumed } = resumeRound(state);
   let cursor = resumed;
 
   if (cursor.done) {
@@ -1008,7 +1011,7 @@ export function step(state: BattleState, answer?: Answer): StepResult {
       answer !== undefined ? [...state.roundAnswers, answer] : state.roundAnswers;
     return { kind: 'awaiting', state: { ...state, roundAnswers }, at: cursor.value };
   }
-  return commitRound(state, round, cursor.value);
+  return commitRound(state, loop, cursor.value);
 }
 
 /**
@@ -1021,10 +1024,19 @@ export function playRound(
   state: BattleState,
   answerer: (point: DecisionPoint, state: BattleState) => Answer,
 ): CommittedRound {
-  const { round, generator, cursor: resumed } = resumeRound(state);
+  const { loop, generator, cursor: resumed } = resumeRound(state);
   let cursor = resumed;
   while (!cursor.done) cursor = generator.next(answerer(cursor.value, state));
-  return commitRound(state, round, cursor.value);
+  return commitRound(state, loop, cursor.value);
+}
+
+/**
+ * The decision each of this round's answers answered: `roundDecisions(state)[i]` is the point
+ * `roundAnswers[i]` was given to, found in one replay. `LogEntry`/`Answer` carry no `hero`, so this
+ * is how the round sheet finds a row's own answer back in the sequence. `[]` on a finished battle.
+ */
+export function roundDecisions(state: BattleState): DecisionPoint[] {
+  return state.outcome === null ? resumeRound(state).points : [];
 }
 
 function shuffleDragonCardIds(prngState: PrngState): [CardId[], PrngState] {

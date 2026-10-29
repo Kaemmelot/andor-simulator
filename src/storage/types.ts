@@ -4,7 +4,7 @@
 // types (spec §2.3) and a persisted record must not shift shape just because `stats` refactors
 // internally.
 
-import type { BattleOutcome, BattleState, HeroKind, LogEntry } from '../engine';
+import type { BattleOutcome, BattleState, HeroKind } from '../engine';
 import type { DoneReason, Stopping } from '../protocol';
 
 export type BattleMode = 'odds' | 'autopilot' | 'play';
@@ -67,10 +67,10 @@ export interface RunRecord {
 }
 
 /**
- * The `live` store's single record — spec §14.3's eight fields ("carries `BattleState`, the
- * snapshot list, this round's answers, the decision log, the win-chance trace, the last
+ * The `live` store's single record — spec §14.3's fields ("`BattleState` (which carries this
+ * round's answers and the decision log), the snapshot list, the win-chance trace, the last
  * aggregate, the current mode, and `appVersion`"), plus `marginalNotes` (ticket 17), which the
- * round log needs surviving a reload exactly like `decisionLog` does. Listed explicitly, not
+ * round log needs surviving a reload exactly like the decision log does. Listed explicitly, not
  * derived from `HistoryEntry` by omission — `HistoryEntry` also carries `run`, which §14.3 does
  * not list here (a `RunRecord` describes a *finished* run's provenance; the live document is
  * mid-fight), and deriving by `Omit` would silently let a future `HistoryEntry`-only field leak
@@ -84,9 +84,6 @@ export interface LiveRecord {
   state: BattleState;
   /** Per round; `[]` for `'odds'`. */
   snapshots: BattleState[];
-  /** Answers given so far in the unfinished round. */
-  /** `[]` for `'odds'`. */
-  decisionLog: LogEntry[];
   /** `[]` for `'odds'` only (spec §8.7). */
   winChanceTrace: TracePoint[];
   /** `null` IS staleness `'absent'` (spec §14.4). */

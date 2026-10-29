@@ -119,8 +119,6 @@
       min={0}
       max={99}
       label={m.track_strength_label()}
-      decreaseLabel={m.numberfield_decrease({ field: m.track_strength_label() })}
-      increaseLabel={m.numberfield_increase({ field: m.track_strength_label() })}
       invalid={strengthIssue !== undefined}
       describedBy={strengthIssue ? 'creature-strength-issue' : undefined}
       onchange={(v) => onUpdate((c) => ({ ...c, strength: v }))}
@@ -139,8 +137,6 @@
         min={0}
         max={99}
         label={m.creature_panel_health_label()}
-        decreaseLabel={m.numberfield_decrease({ field: m.creature_panel_health_label() })}
-        increaseLabel={m.numberfield_increase({ field: m.creature_panel_health_label() })}
         invalid={healthIssue !== undefined}
         describedBy={healthIssue ? 'creature-health-issue' : undefined}
         onchange={(v) =>
@@ -191,8 +187,6 @@
         min={-99}
         max={99}
         label={m.modifier_strength_label()}
-        decreaseLabel={m.numberfield_decrease({ field: m.modifier_strength_label() })}
-        increaseLabel={m.numberfield_increase({ field: m.modifier_strength_label() })}
         onchange={(v) => onUpdate((c) => ({ ...c, strModifier: v }))}
       />
       <HelpButton
@@ -206,8 +200,6 @@
         min={-99}
         max={99}
         label={m.modifier_willpower_label()}
-        decreaseLabel={m.numberfield_decrease({ field: m.modifier_willpower_label() })}
-        increaseLabel={m.numberfield_increase({ field: m.modifier_willpower_label() })}
         onchange={(v) => onUpdate((c) => ({ ...c, wpModifier: v }))}
       />
       <HelpButton

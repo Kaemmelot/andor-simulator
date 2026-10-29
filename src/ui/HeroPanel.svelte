@@ -142,8 +142,6 @@
       min={0}
       max={7}
       label={m.numberfield_hours_label()}
-      decreaseLabel={m.numberfield_decrease({ field: m.numberfield_hours_label() })}
-      increaseLabel={m.numberfield_increase({ field: m.numberfield_hours_label() })}
       onchange={(v) => updateHero((h) => ({ ...h, hours: v }))}
     />
     <NumberField
@@ -151,8 +149,6 @@
       min={0}
       max={3}
       label={m.hero_panel_overtime_label()}
-      decreaseLabel={m.numberfield_decrease({ field: m.hero_panel_overtime_label() })}
-      increaseLabel={m.numberfield_increase({ field: m.hero_panel_overtime_label() })}
       onchange={(v) => updateHero((h) => ({ ...h, overtime: v }))}
     />
     <div class="flex flex-col gap-1">
@@ -161,8 +157,6 @@
         min={0}
         max={20}
         label={m.hero_panel_retreat_label()}
-        decreaseLabel={m.numberfield_decrease({ field: m.hero_panel_retreat_label() })}
-        increaseLabel={m.numberfield_increase({ field: m.hero_panel_retreat_label() })}
         onchange={(v) => updateHero((h) => ({ ...h, retreatThreshold: v }))}
       />
       <p class="text-xs text-(--color-ink-soft)">{m.hero_panel_retreat_zero()}</p>
@@ -185,8 +179,6 @@
         min={-20}
         max={20}
         label={m.modifier_strength_label()}
-        decreaseLabel={m.numberfield_decrease({ field: m.modifier_strength_label() })}
-        increaseLabel={m.numberfield_increase({ field: m.modifier_strength_label() })}
         onchange={(v) => updateHero((h) => ({ ...h, strModifier: v }))}
       />
       <HelpButton
@@ -225,8 +217,6 @@
         min={-20}
         max={20}
         label={m.modifier_willpower_label()}
-        decreaseLabel={m.numberfield_decrease({ field: m.modifier_willpower_label() })}
-        increaseLabel={m.numberfield_increase({ field: m.modifier_willpower_label() })}
         onchange={(v) => updateHero((h) => ({ ...h, wpModifier: v }))}
       />
       <HelpButton

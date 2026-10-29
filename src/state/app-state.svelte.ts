@@ -14,7 +14,6 @@ import {
   type Answer,
   type BattleState,
   type Issue,
-  type LogEntry,
   type StepResult,
   deriveFightSeed,
   hasBlockingError as computeHasBlockingError,
@@ -102,7 +101,6 @@ class AppStateImpl {
   // "no battle yet" state (`createAppState` bootstraps one on a first-ever open).
   #battleState = $state.raw<BattleState>(undefined as unknown as BattleState);
   #snapshots = $state.raw<BattleState[]>([]);
-  #decisionLog = $state.raw<LogEntry[]>([]);
   #winChanceTrace = $state.raw<TracePoint[]>([]);
   #marginalNotes = $state.raw<MarginalNote[]>([]);
   #aggregate = $state.raw<StoredAggregate | null>(null);
@@ -173,9 +171,6 @@ class AppStateImpl {
   /** Per round-boundary, for step-back; `[]` while the live battle is still at round 0. */
   get snapshots(): BattleState[] {
     return this.#snapshots;
-  }
-  get decisionLog(): LogEntry[] {
-    return this.#decisionLog;
   }
   get winChanceTrace(): TracePoint[] {
     return this.#winChanceTrace;
@@ -258,7 +253,6 @@ class AppStateImpl {
     this.#mode = record.mode;
     this.#battleState = record.state;
     this.#snapshots = record.snapshots;
-    this.#decisionLog = record.decisionLog;
     this.#winChanceTrace = record.winChanceTrace;
     this.#marginalNotes = record.marginalNotes;
     this.#aggregate = record.aggregate;
@@ -275,7 +269,6 @@ class AppStateImpl {
       mode: this.#mode,
       state: this.#battleState,
       snapshots: this.#snapshots,
-      decisionLog: this.#decisionLog,
       winChanceTrace: this.#winChanceTrace,
       aggregate: this.#aggregate,
       marginalNotes: this.#marginalNotes,
@@ -548,7 +541,6 @@ class AppStateImpl {
 
     this.#battleState = result.state;
     if (result.kind !== 'awaiting') {
-      this.#decisionLog = result.state.log;
       // The commit wipes the round's die overrides, and its snapshot predates them: keep them on
       // the snapshot, or the log's replay of this round (`frozenRoundFrom`) rolls the app's dice
       // instead of the table's. Only the replay reads them there — see `asLiveState`.
@@ -575,7 +567,6 @@ class AppStateImpl {
 
     this.#snapshotRoundStart();
     this.#battleState = result.state;
-    this.#decisionLog = result.state.log;
 
     return this.#finishStep(result);
   }
@@ -616,7 +607,6 @@ class AppStateImpl {
     const reopenedRound = restored.round + 1;
     this.#snapshots = this.#snapshots.slice(0, -1);
     this.#battleState = asLiveState(restored);
-    this.#decisionLog = restored.log;
     this.#marginalNotes = [
       ...this.#marginalNotes,
       { round: reopenedRound, kind: 'rewind', at: this.#now() },
@@ -668,7 +658,6 @@ class AppStateImpl {
     // its past rounds stay.
     if (this.#mode === 'odds') {
       this.#snapshots = [];
-      this.#decisionLog = fight.log;
       this.#winChanceTrace = [];
       this.#marginalNotes = [];
     }
@@ -919,7 +908,6 @@ export async function createAppState(options: AppStateOptions = {}): Promise<App
     mode: 'odds',
     state: makeDefaultState(drawSeed()),
     snapshots: [],
-    decisionLog: [],
     winChanceTrace: [],
     aggregate: null,
     marginalNotes: [],

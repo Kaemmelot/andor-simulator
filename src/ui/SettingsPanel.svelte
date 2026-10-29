@@ -95,8 +95,6 @@
         min={1}
         max={1_000_000}
         label={m.settings_manual_fight_count_label()}
-        decreaseLabel={m.numberfield_decrease({ field: m.settings_manual_fight_count_label() })}
-        increaseLabel={m.numberfield_increase({ field: m.settings_manual_fight_count_label() })}
         onchange={(v) => onSetSetting('manualFightCount', v)}
       />
     </div>
@@ -149,8 +147,6 @@
           max={60_000}
           step={50}
           label={m.settings_delay_label()}
-          decreaseLabel={m.numberfield_decrease({ field: m.settings_delay_label() })}
-          increaseLabel={m.numberfield_increase({ field: m.settings_delay_label() })}
           onchange={(v) => onSetSetting('autoRunDelayMs', v)}
         />
       </div>
@@ -162,8 +158,6 @@
     min={0}
     max={600}
     label={m.settings_time_budget_label()}
-    decreaseLabel={m.numberfield_decrease({ field: m.settings_time_budget_label() })}
-    increaseLabel={m.numberfield_increase({ field: m.settings_time_budget_label() })}
     onchange={(v) => onSetSetting('timeBudgetMs', v * 1000)}
   />
 
@@ -213,8 +207,6 @@
         min={0}
         max={20}
         label={m.settings_shield_threshold_label()}
-        decreaseLabel={m.numberfield_decrease({ field: m.settings_shield_threshold_label() })}
-        increaseLabel={m.numberfield_increase({ field: m.settings_shield_threshold_label() })}
         onchange={(v) => onUpdatePolicy((p) => ({ ...p, shieldThreshold: v }))}
       />
       <NumberField
@@ -222,8 +214,6 @@
         min={0}
         max={20}
         label={m.settings_brew_threshold_label()}
-        decreaseLabel={m.numberfield_decrease({ field: m.settings_brew_threshold_label() })}
-        increaseLabel={m.numberfield_increase({ field: m.settings_brew_threshold_label() })}
         onchange={(v) => onUpdatePolicy((p) => ({ ...p, brewThreshold: v }))}
       />
       <!-- `policy.strengthThreshold` gets its field with the dragon (ticket 21): only `DP-CARD`

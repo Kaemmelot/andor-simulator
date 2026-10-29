@@ -19,6 +19,7 @@ import {
   type LogEntry,
   type RoundProgress,
   type StepResult,
+  roundDecisions,
   step as engineStep,
 } from '../engine';
 
@@ -125,32 +126,9 @@ export function buildRows(
     });
 }
 
-/** The decision each of this round's answers answered: `roundDecisions(state)[i]` is the point
- *  `roundAnswers[i]` was given to. `LogEntry`/`Answer` carry no `hero`, so this replay is how a row
- *  affordance finds its own answer back in the sequence to reanswer it via `AppState.step(answer,
- *  at)` (spec §10.3/§10.5's "tappable whenever"). */
-export function roundDecisions(battleState: BattleState): DecisionPoint[] {
-  const points: DecisionPoint[] = [];
-  if (battleState.outcome !== null) return points;
-  let result = engineStep({ ...battleState, roundAnswers: [] });
-  for (const answer of battleState.roundAnswers) {
-    if (result.kind !== 'awaiting') break;
-    points.push(result.at);
-    result = engineStep(result.state, answer);
-  }
-  return points;
-}
-
-/** The latest index into `roundAnswers` whose decision matches `predicate` — the latest because it
- *  is the one a row affordance almost always means (the wizard's latest flip offer, not his first),
- *  and reanswering it discards the least of what came after (spec §10.3). */
-export function findAnswerIndex(
-  battleState: BattleState,
-  predicate: (point: DecisionPoint) => boolean,
-): number | null {
-  return lastIndexMatching(roundDecisions(battleState), predicate);
-}
-
+/** The latest index into `points` (`roundDecisions`' output) whose decision matches `predicate` —
+ *  the latest because it is the one a row affordance almost always means (the wizard's latest flip
+ *  offer, not his first), and reanswering it discards the least of what came after (spec §10.3). */
 export function lastIndexMatching(
   points: readonly DecisionPoint[],
   predicate: (point: DecisionPoint) => boolean,
@@ -180,13 +158,18 @@ export interface SheetMemory {
  *  the clock — so it is read off the `DP-RETREAT` the hero *did* answer: its `overtimeCost` is 0
  *  exactly when he still had an hour left, and 2 when the round is about to ask `DP-OVERTIME`
  *  instead. That keeps the head's hours line derived from the same replay everything else here is,
- *  with no second copy of `R1`'s rule. */
-export function sheetMemoryFromAnswers(battleState: BattleState): SheetMemory {
+ *  with no second copy of `R1`'s rule.
+ *
+ *  `points` is `roundDecisions(battleState)`, passed in by a caller that already has it. */
+export function sheetMemoryFromAnswers(
+  battleState: BattleState,
+  points: readonly DecisionPoint[] = roundDecisions(battleState),
+): SheetMemory {
   const leftHeroes = new Set<HeroKind>();
   const withdrawnHeroes = new Set<HeroKind>();
   const hoursPaid = new Set<HeroKind>();
   const overtimePaid = new Set<HeroKind>();
-  roundDecisions(battleState).forEach((point, i) => {
+  points.forEach((point, i) => {
     const answer = battleState.roundAnswers[i]!;
     if (answer.id === 'DP-RETREAT' && point.id === 'DP-RETREAT') {
       if (answer.value === 'leave') leftHeroes.add(point.hero);
@@ -446,7 +429,7 @@ export function answersForRound(log: readonly LogEntry[], round: number): Answer
 /**
  * Rebuilds an already-committed round's sheet from `startState` — the round-boundary snapshot
  * taken right before it began (`AppState.snapshots`) — and its own slice of the permanent log,
- * by replaying it through the engine exactly as `AppState.step` does one answer at a time. This
+ * by replaying it through the engine exactly as `AppState.step` does. This
  * is the entire mechanism behind "no second rendering" (spec §10.12): a past round's rows, foot
  * and head all come from the same `buildRows`/`sheetMemoryFromAnswers` the live sheet uses,
  * never a separately maintained summary.
@@ -457,11 +440,8 @@ export function frozenRoundFrom(
   log: readonly LogEntry[],
 ): FrozenRound {
   const answers = answersForRound(log, round);
-  let result = engineStep(startState);
-  for (const answer of answers) {
-    if (result.kind !== 'awaiting') break;
-    result = engineStep(result.state, answer);
-  }
+  // `step` replays every given answer in one pass, so this is the whole round at once.
+  const result = engineStep({ ...startState, roundAnswers: answers });
   if (result.kind === 'awaiting') {
     throw new Error(`round-sheet: round ${round} did not resolve from its own logged answers`);
   }

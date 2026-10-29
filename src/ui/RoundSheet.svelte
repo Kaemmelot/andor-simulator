@@ -9,6 +9,7 @@
     type HeroState,
     type RoundProgress,
     type StepResult,
+    roundDecisions,
   } from '../engine';
   import { heroLabel, m } from '../i18n';
   import type { MarginalNote } from '../state';
@@ -31,7 +32,6 @@
     peekCurrentDecision,
     pumpRound,
     rewindIndexForRow,
-    roundDecisions,
     rowIsResolved,
     sheetMemoryFromAnswers,
     type DieTrainDie,
@@ -159,10 +159,10 @@
   /** A frozen round is a record, not a form: its affordances are spent and its edits belong to the
    *  round now starting. Re-opening an applied round is step-back's job (spec §10.10, ticket 17). */
   const readOnly = $derived(frozen !== null);
-  const liveMemory = $derived(sheetMemoryFromAnswers(battleState));
   /** `answeredDecisions[i]` is the decision `roundAnswers[i]` answered — one replay per change,
-   *  shared by every row affordance. */
+   *  shared by every row affordance and the live memory. */
   const answeredDecisions = $derived(frozen === null ? roundDecisions(battleState) : []);
+  const liveMemory = $derived(sheetMemoryFromAnswers(battleState, answeredDecisions));
   const memory = $derived(frozen?.memory ?? liveMemory);
   const roundHeroes = $derived(frozen?.heroes ?? battleState.heroes);
   const progress = $derived(frozen?.progress ?? latestProgress);
@@ -553,8 +553,6 @@
             max={999}
             disabled={readOnly}
             label={m.round_sheet_round_label()}
-            decreaseLabel={m.numberfield_decrease({ field: m.round_sheet_round_label() })}
-            increaseLabel={m.numberfield_increase({ field: m.round_sheet_round_label() })}
             onchange={(value) => onEditBattleState((s) => ({ ...s, round: value - 1 }))}
           />
           <label class="flex items-center gap-2">

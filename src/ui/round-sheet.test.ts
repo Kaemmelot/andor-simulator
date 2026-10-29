@@ -8,6 +8,7 @@ import {
   type RoundProgress,
   type RoundProgressHero,
   type StepResult,
+  roundDecisions,
   step,
 } from '../engine';
 import { createAppState, createDefaultBattleState } from '../state';
@@ -19,11 +20,11 @@ import {
   completedRoundNumbers,
   defaultAnswerFor,
   dieTrainReveal,
-  findAnswerIndex,
   frozenRoundFrom,
   creatureRowValue,
   heroRowValue,
   isBlocking,
+  lastIndexMatching,
   legalDieValues,
   peekCurrentDecision,
   pumpRound,
@@ -365,7 +366,7 @@ describe('buildRows', () => {
   });
 });
 
-describe('findAnswerIndex', () => {
+describe('roundDecisions and lastIndexMatching', () => {
   const human = { answerer: 'human' as const, rationale: { kind: 'human' as const } };
 
   it('finds an already-answered decision by replaying the round from the start', () => {
@@ -388,8 +389,13 @@ describe('findAnswerIndex', () => {
     if (result.kind !== 'awaiting') throw new Error('expected the round still in progress');
     state = result.state;
 
-    expect(findAnswerIndex(state, (p) => p.id === 'DP-RUNESTONE' && p.hero === 'warrior')).toBe(2);
-    expect(findAnswerIndex(state, (p) => p.id === 'DP-SHIELD')).toBeNull();
+    expect(
+      lastIndexMatching(
+        roundDecisions(state),
+        (p) => p.id === 'DP-RUNESTONE' && p.hero === 'warrior',
+      ),
+    ).toBe(2);
+    expect(lastIndexMatching(roundDecisions(state), (p) => p.id === 'DP-SHIELD')).toBeNull();
   });
 
   it('returns the latest match, not the first, when a decision recurs', () => {
@@ -413,7 +419,10 @@ describe('findAnswerIndex', () => {
     if (result.kind !== 'awaiting') throw new Error('expected the round still in progress');
 
     expect(
-      findAnswerIndex(result.state, (p) => p.id === 'DP-WIZARD-FLIP' && p.ownerHero === 'warrior'),
+      lastIndexMatching(
+        roundDecisions(result.state),
+        (p) => p.id === 'DP-WIZARD-FLIP' && p.ownerHero === 'warrior',
+      ),
     ).toBe(secondFlipIndex);
   });
 });
