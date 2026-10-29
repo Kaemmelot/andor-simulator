@@ -906,6 +906,25 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
 // step, reseed (spec §5.1, §5.11)
 // ---------------------------------------------------------------------------
 
+// Hand-written deep copies of the two shapes the round loop mutates: `structuredClone` was most of
+// a simulated fight's CPU time. A nested field added to either shape must be copied here too.
+function cloneHero(hero: HeroState): HeroState {
+  return {
+    ...hero,
+    items: { ...hero.items, herbs: hero.items.herbs.map((token) => ({ ...token })) },
+    locks: { ...hero.locks },
+  };
+}
+
+function cloneCreature(creature: CreatureState): CreatureState {
+  return {
+    ...creature,
+    health: { ...creature.health },
+    dice: { ...creature.dice, counts: [...creature.dice.counts] },
+    dragonCards: [...creature.dragonCards],
+  };
+}
+
 /**
  * One synchronous generator that suspends by returning. The engine is never `async` and never
  * imports `policy` — it asks by returning `{ kind: 'awaiting' }`, and who answers is the driver's
@@ -921,8 +940,8 @@ export function step(state: BattleState, answer?: Answer): StepResult {
 
   const round = state.round + 1;
   const loop: RoundLoopState = {
-    heroes: structuredClone(state.heroes),
-    creature: structuredClone(state.creature),
+    heroes: state.heroes.map(cloneHero),
+    creature: cloneCreature(state.creature),
     allies: { ...state.allies },
     prngState: state.prngState,
     round,
@@ -1003,12 +1022,24 @@ function shuffleDragonCardIds(prngState: PrngState): [CardId[], PrngState] {
 }
 
 /**
- * A fresh fight from this configuration (spec §5.11): a deep, independent copy with a new seed
- * and PRNG state, so fight *n* never inherits fight *n − 1*'s item uses. Re-draws the dragon
- * card order too, iff `dragonCardsPinned` is false.
+ * A fresh fight from this configuration (spec §5.11): an independent copy with a new seed and
+ * PRNG state, so fight *n* never inherits fight *n − 1*'s item uses. Every mutable part is copied;
+ * log entries and answers, which nothing mutates, are shared. Re-draws the dragon card order too,
+ * iff `dragonCardsPinned` is false.
  */
 export function reseed(state: BattleState, seed: number): BattleState {
-  const clone = structuredClone(state);
+  const clone: BattleState = {
+    ...state,
+    heroes: state.heroes.map(cloneHero),
+    allies: { ...state.allies },
+    creature: cloneCreature(state.creature),
+    setup: { ...state.setup },
+    policy: { ...state.policy },
+    // Entries are never mutated in place — `step` only ever appends into fresh arrays.
+    log: [...state.log],
+    roundAnswers: [...state.roundAnswers],
+    roundDieOverrides: [...state.roundDieOverrides],
+  };
   clone.seed = seed;
   clone.prngState = createPrngState(seed);
   if (clone.creature.health.unit === 'lives' && !clone.creature.dragonCardsPinned) {
