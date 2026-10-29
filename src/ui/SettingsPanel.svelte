@@ -225,15 +225,9 @@
         increaseLabel={m.numberfield_increase({ field: m.settings_brew_threshold_label() })}
         onchange={(v) => onUpdatePolicy((p) => ({ ...p, brewThreshold: v }))}
       />
-      <NumberField
-        value={policy.strengthThreshold}
-        min={0}
-        max={20}
-        label={m.settings_strength_threshold_label()}
-        decreaseLabel={m.numberfield_decrease({ field: m.settings_strength_threshold_label() })}
-        increaseLabel={m.numberfield_increase({ field: m.settings_strength_threshold_label() })}
-        onchange={(v) => onUpdatePolicy((p) => ({ ...p, strengthThreshold: v }))}
-      />
+      <!-- `policy.strengthThreshold` gets its field with the dragon (ticket 21): only `DP-CARD`
+           reads it, so until then a control here would be a knob that moves nothing. Its
+           `settings_strength_threshold_label` message is kept for that. -->
     </div>
   {/if}
 
