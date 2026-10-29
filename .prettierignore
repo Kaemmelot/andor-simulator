@@ -15,3 +15,6 @@ project.inlang/cache/
 
 # Design docs are hand-formatted prose, not code — Prettier's Markdown reflow fights that.
 *.md
+
+# tokensave's local index (untracked, see .git/info/exclude).
+.tokensave/
