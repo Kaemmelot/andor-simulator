@@ -608,6 +608,19 @@ describe('stepping (spec §5.4, §14.7)', () => {
     expect(result.kind === 'ready' || result.kind === 'done').toBe(true);
     expect(appState.snapshots).toContain(before);
   });
+
+  it('autopilotStep keeps the round’s die overrides on its snapshot, as step() does', async () => {
+    const { appState } = await setup();
+    // Started in `play`, so the round's snapshot is taken before the table overrides a die.
+    appState.setMode('play');
+    appState.step();
+    const overrides = [{ value: 6, replacedValue: 1 }];
+    appState.editBattleState((s) => ({ ...s, roundDieOverrides: overrides }));
+    appState.setMode('autopilot');
+    appState.autopilotStep();
+    expect(appState.battleState.roundDieOverrides).toEqual([]);
+    expect(appState.snapshots.at(-1)?.roundDieOverrides).toEqual(overrides);
+  });
 });
 
 describe('step back (spec §10.10, ticket 17)', () => {

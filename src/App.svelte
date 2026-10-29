@@ -1,7 +1,7 @@
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity';
   import { DEFAULT_TEXT_SIZE_PX, TEXT_SIZE_LADDER } from './config';
-  import type { CreatureState, Difficulty, HeroKind, HeroState, PolicySettings } from './engine';
+  import type { CreatureState, HeroKind, HeroState, PolicySettings, SetupInputs } from './engine';
   import { reseed } from './engine';
   import { m } from './i18n';
   import { type AppState, type BattleMode, type Settings, createAppState } from './state';
@@ -64,18 +64,9 @@
     };
   });
 
-  // Whichever hero list actually produced the on-screen aggregate (spec §8.5): `odds` runs off
-  // `configState`, `autopilot`/`play` off the live `battleState` (spec §11.6's "mid-round progress
-  // included"). Every config-card edit reads and writes through this same object — `editBattleState`
-  // (spec §10) already resolves to `configState` under `odds` and to the live state otherwise, so
-  // there is exactly one document in play at a time here too (spec §14.1).
-  const editableState = $derived(
-    appState === null
-      ? null
-      : appState.mode === 'odds'
-        ? appState.configState
-        : appState.battleState,
-  );
+  // Whichever hero list actually produced the on-screen aggregate (spec §8.5) is also the one the
+  // config cards edit: `workingState` (spec §14.1).
+  const editableState = $derived(appState?.workingState ?? null);
 
   // `$derived`, not a plain const (unlike `MODES`/`OUTCOME_BUTTONS` in `RunRail`, which store
   // message *functions* and call them at render time): this stores the called-through *strings*,
@@ -179,39 +170,22 @@
 
   /** Difficulty and player count both re-fill the creature's preset-derived fields (spec §13.5) —
    *  the same rule `CreaturePanel`'s own preset `<select>` applies, just triggered from elsewhere. */
-  function refilledCreature(
-    creature: CreatureState,
-    difficulty: Difficulty,
-    heroes: readonly HeroState[],
-    playerCountOverride: number | null,
-  ): CreatureState {
-    if (creature.presetKind === null) return creature;
-    return applyCreaturePreset(
-      creature,
-      creature.presetKind,
-      difficulty,
-      effectivePlayerCount(heroes, playerCountOverride),
-    );
-  }
-
-  function updateDifficulty(value: Difficulty): void {
+  function updateSetup(patch: Partial<SetupInputs>): void {
     appState?.editBattleState((s) => {
-      const setup = { ...s.setup, difficulty: value };
+      const setup = { ...s.setup, ...patch };
+      const { presetKind } = s.creature;
       return {
         ...s,
         setup,
-        creature: refilledCreature(s.creature, value, s.heroes, setup.playerCountOverride),
-      };
-    });
-  }
-
-  function updatePlayerCountOverride(value: number | null): void {
-    appState?.editBattleState((s) => {
-      const setup = { ...s.setup, playerCountOverride: value };
-      return {
-        ...s,
-        setup,
-        creature: refilledCreature(s.creature, s.setup.difficulty, s.heroes, value),
+        creature:
+          presetKind === null
+            ? s.creature
+            : applyCreaturePreset(
+                s.creature,
+                presetKind,
+                setup.difficulty,
+                effectivePlayerCount(s.heroes, setup.playerCountOverride),
+              ),
       };
     });
   }
@@ -399,7 +373,7 @@
               heroes={editable.heroes}
               issues={state.issues}
               onUpdateAllies={updateAllies}
-              onUpdateSetup={updatePlayerCountOverride}
+              onUpdateSetup={(value) => updateSetup({ playerCountOverride: value })}
             />
           {:else if openPanel === 'settings'}
             <SettingsPanel
@@ -409,7 +383,7 @@
               seed={editable.seed}
               mode={state.mode}
               onSetSetting={setSetting}
-              onUpdateDifficulty={updateDifficulty}
+              onUpdateDifficulty={(value) => updateSetup({ difficulty: value })}
               onUpdatePolicy={updatePolicy}
               onSetSeed={setSeed}
             />

@@ -244,14 +244,9 @@ export interface RoundProgress {
   drawIndex: number;
 }
 
-// Every variant carries `roundProgress` (spec §10.2's round-sheet reads it to know which heroes'
-// dice have already landed): `ui/round-sheet.ts` peeks whichever decision the round is currently
-// paused on to keep its own "latest known state of the round" snapshot fresh, and the round can
-// legally move from one hero's dice straight into another hero's `DP-RETREAT`/`DP-RUNESTONE`/
-// `DP-ARCHER-STOP`/`DP-SHIELD` with no `DP-WIZARD-FLIP`/`DP-BREW`/`DP-HERB` in between — without
-// this on every variant, a landed die could go dark again the moment the pending decision moves
-// on. `DP-CARD` is not among these variants at all yet (`DecisionPointId` names it, but ticket 21
-// still owns its actual shape — see that constant's own comment) — nothing here guesses at it.
+// Every variant carries `roundProgress` (`ask` adds it), so the round sheet never loses a landed
+// die when the pending decision moves to another hero (spec §10.2). `DP-CARD` has no variant until
+// ticket 21 owns its shape.
 export type DecisionPoint =
   | {
       id: 'DP-RETREAT';
@@ -489,6 +484,8 @@ interface RoundLoopState {
   dieOverrides: (DieOverride | null)[];
   /** How many dice `drawDie` has drawn so far this round; also exposed on `RoundProgress`. */
   drawIndex: number;
+  /** Every face the PRNG produced this round, in draw order, before any override. */
+  drawnFaces: number[];
 }
 
 /**
@@ -501,19 +498,32 @@ interface RoundLoopState {
 function drawDie(loop: RoundLoopState, die: Die): number {
   const [face, nextPrng] = rollDie(die, loop.prngState);
   loop.prngState = nextPrng;
+  loop.drawnFaces.push(face);
   const override = loop.dieOverrides[loop.drawIndex] ?? null;
   loop.drawIndex += 1;
   return override !== null ? override.value : face;
 }
 
+/** A decision point as its asker builds it; `ask` adds the round and its progress. */
+type Asked<Id extends DecisionPointId> = Omit<
+  Extract<DecisionPoint, { id: Id }>,
+  'round' | 'roundProgress'
+> & { id: Id };
+
 /**
  * Asks one decision point and hands back its answer — checked against the point's id and legal
- * options, and logged. Every decision in the round loop goes through here.
+ * options, and logged. Every decision in the round loop goes through here, which is what makes
+ * every point carry the round's progress as of the moment it is asked.
  */
-function* ask<P extends DecisionPoint>(
+function* ask<Id extends DecisionPointId>(
   loop: RoundLoopState,
-  point: P,
-): Generator<DecisionPoint, Extract<Answer, { id: P['id'] }>, Answer> {
+  asked: Asked<Id>,
+): Generator<DecisionPoint, Extract<Answer, { id: Id }>, Answer> {
+  const point = {
+    ...asked,
+    round: loop.round,
+    roundProgress: roundProgressOf(loop),
+  } as unknown as Extract<DecisionPoint, { id: Id }>;
   const answer = yield point;
   if (answer.id !== point.id) {
     throw new Error(`battle: expected an answer to ${point.id}, got ${answer.id}`);
@@ -530,7 +540,7 @@ function* ask<P extends DecisionPoint>(
     options: point.legalOptions as Answer['value'][],
     rationale: answer.rationale,
   });
-  return answer as Extract<Answer, { id: P['id'] }>;
+  return answer as Extract<Answer, { id: Id }>;
 }
 
 function helmActiveFor(hero: HeroState): boolean {
@@ -585,14 +595,12 @@ function* offerWizardFlip(
   ];
   const answer = yield* ask(loop, {
     id: 'DP-WIZARD-FLIP',
-    round: loop.round,
     hero: wizard.kind,
     ownerHero: ownerHero.kind,
     keptDice: [...keptFaces],
     die,
     diceRemaining,
     helmActive: helmActiveFor(ownerHero),
-    roundProgress: roundProgressOf(loop),
     legalOptions,
   });
 
@@ -617,11 +625,9 @@ function* rollHeroRow(
     const legalOptions: RunestoneValue[] = ['own-dice', 'black-die'];
     const answer = yield* ask(loop, {
       id: 'DP-RUNESTONE',
-      round: loop.round,
       hero: hero.kind,
       diceCount: ownDiceCount,
       helmActive: helmActiveFor(hero),
-      roundProgress: roundProgressOf(loop),
       legalOptions,
     });
     useBlackDie = answer.value === 'black-die';
@@ -642,12 +648,10 @@ function* rollHeroRow(
       const legalOptions: ArcherStopValue[] = ['stop', 'continue'];
       const answer = yield* ask(loop, {
         id: 'DP-ARCHER-STOP',
-        round: loop.round,
         hero: hero.kind,
         die: face,
         diceRolled,
         diceRemaining,
-        roundProgress: roundProgressOf(loop),
         legalOptions,
       });
       keep = answer.value === 'stop';
@@ -676,11 +680,9 @@ function* payForRound(
   const retreatOptions: RetreatValue[] = forced ? ['leave'] : ['stay', 'leave'];
   const retreatAnswer = yield* ask(loop, {
     id: 'DP-RETREAT',
-    round: loop.round,
     hero: hero.kind,
     effectiveWillpower: effWp,
     overtimeCost,
-    roundProgress: roundProgressOf(loop),
     legalOptions: retreatOptions,
   });
 
@@ -697,12 +699,10 @@ function* payForRound(
   const overtimeOptions: OvertimeValue[] = canPay ? ['pay', 'withdraw'] : ['withdraw'];
   const overtimeAnswer = yield* ask(loop, {
     id: 'DP-OVERTIME',
-    round: loop.round,
     hero: hero.kind,
     hoursLeft: hero.hours,
     overtimeLeft: hero.overtime,
     willpowerAfterCost: effWp - 2,
-    roundProgress: roundProgressOf(loop),
     legalOptions: overtimeOptions,
   });
 
@@ -735,12 +735,10 @@ function* resolveHero(
     const legalOptions: BrewValue[] = ['drink', 'decline'];
     const answer = yield* ask(loop, {
       id: 'DP-BREW',
-      round: loop.round,
       hero: hero.kind,
       highestSingle: Math.max(...faces),
       resolvedValue,
       doubledValue,
-      roundProgress: roundProgressOf(loop),
       legalOptions,
     });
     if (answer.value === 'drink') {
@@ -764,10 +762,8 @@ function* resolveHero(
     ];
     const answer = yield* ask(loop, {
       id: 'DP-HERB',
-      round: loop.round,
       hero: hero.kind,
       availableTokens,
-      roundProgress: roundProgressOf(loop),
       legalOptions,
     });
     if (answer.value.decision === 'use') {
@@ -826,11 +822,9 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
       const legalOptions: ShieldValue[] = ['shield', 'no-shield'];
       const answer = yield* ask(loop, {
         id: 'DP-SHIELD',
-        round: loop.round,
         hero: hero.kind,
         lossIfUnshielded: lossAmount,
         wouldKnockOut: wouldKnockOut(hero, lossAmount),
-        roundProgress: roundProgressOf(loop),
         legalOptions,
       });
       if (answer.value === 'shield') {
@@ -946,6 +940,7 @@ function resumeRound(state: BattleState): {
     creatureDieValue: null,
     dieOverrides: state.roundDieOverrides,
     drawIndex: 0,
+    drawnFaces: [],
   };
   const generator = runRound(loop);
 
@@ -1057,10 +1052,28 @@ function shuffleDragonCardIds(prngState: PrngState): [CardId[], PrngState] {
 }
 
 /**
+ * This round's overrides with every die already drawn pinned to its face, so a new PRNG stream
+ * changes only the dice still to come (spec §11.6) — and the recorded answers, some of which only
+ * exist because of those dice (a second `DP-SHIELD`), still replay. An override the table set
+ * stays as it was.
+ *
+ * shortcut: a pin is stored as an override whose `value` equals its `replacedValue`, so a fight
+ * opened from it shows the pinned dice as overridden-to-themselves; give pins their own field if
+ * the die train ever marks overrides visibly.
+ */
+function pinDrawnDice(state: BattleState): (DieOverride | null)[] {
+  const { drawnFaces } = resumeRound(state).loop;
+  const pinned: (DieOverride | null)[] = drawnFaces.map(
+    (face, i) => state.roundDieOverrides[i] ?? { value: face, replacedValue: face },
+  );
+  return [...pinned, ...state.roundDieOverrides.slice(pinned.length)];
+}
+
+/**
  * A fresh fight from this configuration (spec §5.11): an independent copy with a new seed and
  * PRNG state, so fight *n* never inherits fight *n − 1*'s item uses. Every mutable part is copied;
- * log entries and answers, which nothing mutates, are shared. Re-draws the dragon card order too,
- * iff `dragonCardsPinned` is false.
+ * log entries and answers, which nothing mutates, are shared. Mid-round, the dice already drawn
+ * stay (`pinDrawnDice`). Re-draws the dragon card order too, iff `dragonCardsPinned` is false.
  */
 export function reseed(state: BattleState, seed: number): BattleState {
   const clone: BattleState = {
@@ -1073,7 +1086,8 @@ export function reseed(state: BattleState, seed: number): BattleState {
     // Entries are never mutated in place — `step` only ever appends into fresh arrays.
     log: [...state.log],
     roundAnswers: [...state.roundAnswers],
-    roundDieOverrides: [...state.roundDieOverrides],
+    roundDieOverrides:
+      state.roundAnswers.length > 0 ? pinDrawnDice(state) : [...state.roundDieOverrides],
   };
   clone.seed = seed;
   clone.prngState = createPrngState(seed);

@@ -13,6 +13,7 @@ import {
 import {
   type Answer,
   type BattleState,
+  type DieOverride,
   type Issue,
   type StepResult,
   deriveFightSeed,
@@ -192,8 +193,13 @@ class AppStateImpl {
     const first = this.#snapshots[0];
     return first === undefined ? this.#battleState : asLiveState(first);
   }
+  /** The one document in play (spec §14.1): `configState` in `odds`, the live `battleState`
+   *  otherwise. What a run starts from, what `validate` checks, and what the config cards edit. */
+  get workingState(): BattleState {
+    return this.#mode === 'odds' ? this.configState : this.#battleState;
+  }
   get issues(): Issue[] {
-    return validate(this.#runSourceState());
+    return validate(this.workingState);
   }
   get hasBlockingError(): boolean {
     return computeHasBlockingError(this.issues);
@@ -240,10 +246,6 @@ class AppStateImpl {
    *  `UPDATED_ELSEWHERE_NOTE_MS`, long enough for a brief note. */
   get updatedInAnotherTab(): boolean {
     return this.#updatedInAnotherTab;
-  }
-
-  #runSourceState(): BattleState {
-    return this.#mode === 'odds' ? this.configState : this.#battleState;
   }
 
   /** Loads a `LiveRecord` (the constructor's initial one, or a viewed history entry's) into the
@@ -540,19 +542,8 @@ class AppStateImpl {
     this.#snapshotRoundStart();
 
     this.#battleState = result.state;
-    if (result.kind !== 'awaiting') {
-      // The commit wipes the round's die overrides, and its snapshot predates them: keep them on
-      // the snapshot, or the log's replay of this round (`frozenRoundFrom`) rolls the app's dice
-      // instead of the table's. Only the replay reads them there — see `asLiveState`.
-      if (baseState.roundDieOverrides.length > 0) {
-        const last = this.#snapshots.length - 1;
-        const next = [...this.#snapshots];
-        next[last] = { ...next[last]!, roundDieOverrides: baseState.roundDieOverrides };
-        this.#snapshots = next;
-      }
-    }
 
-    return this.#finishStep(result);
+    return this.#finishStep(result, baseState.roundDieOverrides);
   }
 
   /** Plays the current round to its end, auto-answering every decision with the auto-policy.
@@ -563,12 +554,13 @@ class AppStateImpl {
     }
     this.#beforeMutate();
 
+    const roundDieOverrides = this.#battleState.roundDieOverrides;
     const result = playRound(this.#battleState, policy);
 
     this.#snapshotRoundStart();
     this.#battleState = result.state;
 
-    return this.#finishStep(result);
+    return this.#finishStep(result, roundDieOverrides);
   }
 
   /** Records the live state as the snapshot of the round it is about to play, unless that round
@@ -583,8 +575,19 @@ class AppStateImpl {
   /** The tail `step()` and `autopilotStep()` share (spec §14.7's second autosave trigger):
    *  invalidate, then — only *after* that invalidation, which clears `#lastAutosaveId` as part
    *  of its general sweep (spec §11.8) — autosave a battle that just ended, so the id it sets is
-   *  the one still standing once this call returns. */
-  #finishStep(result: StepResult): StepResult {
+   *  the one still standing once this call returns.
+   *
+   *  `roundDieOverrides` are the ones the round was played with. A commit wipes them, and the
+   *  round's snapshot predates them: keep them on the snapshot, or the log's replay of this round
+   *  (`frozenRoundFrom`) rolls the app's dice instead of the table's. Only the replay reads them
+   *  there — see `asLiveState`. */
+  #finishStep(result: StepResult, roundDieOverrides: (DieOverride | null)[]): StepResult {
+    if (result.kind !== 'awaiting' && roundDieOverrides.length > 0) {
+      const last = this.#snapshots.length - 1;
+      const next = [...this.#snapshots];
+      next[last] = { ...next[last]!, roundDieOverrides };
+      this.#snapshots = next;
+    }
     this.#afterMutation();
     if (result.kind === 'done') this.#autosaveOnBattleEnd();
     return result;
@@ -652,7 +655,7 @@ class AppStateImpl {
     if (lastRun === null || this.#run.kind === 'running') return;
     if (this.#aggregate?.staleness !== 'current') return;
     this.#beforeMutate();
-    const fight = reseed(this.#runSourceState(), deriveFightSeed(lastRun.runSeed, fightIndex));
+    const fight = reseed(this.workingState, deriveFightSeed(lastRun.runSeed, fightIndex));
     // `odds` ran from the round-0 document, so the example is a fresh fight and whatever earlier
     // fight the snapshots still hold goes. A live fight's run continued from where it stood, so
     // its past rounds stay.
@@ -671,7 +674,7 @@ class AppStateImpl {
   // -------------------------------------------------------------------------
 
   #startRun(isManual: boolean): void {
-    const sourceState = this.#runSourceState();
+    const sourceState = this.workingState;
     const stopping = isManual ? manualStopping(this.#settings) : autoRunStopping(this.#settings);
     this.#currentStopping = stopping;
     this.#currentRunSeed = sourceState.seed;

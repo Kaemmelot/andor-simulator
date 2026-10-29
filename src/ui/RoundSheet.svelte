@@ -6,7 +6,6 @@
     type BattleState,
     type DecisionPoint,
     type HeroKind,
-    type HeroState,
     type RoundProgress,
     type StepResult,
     roundDecisions,
@@ -14,9 +13,9 @@
   import { heroLabel, m } from '../i18n';
   import type { MarginalNote } from '../state';
   import { HERO_EMOJI, PANEL_EMOJI } from './emoji';
-  import { formatSigned } from './format';
   import NumberField from './NumberField.svelte';
   import OutcomeBlock from './OutcomeBlock.svelte';
+  import RoundLog from './RoundLog.svelte';
   import {
     activeRowHero,
     buildRows,
@@ -29,10 +28,12 @@
     heroRowValue,
     lastIndexMatching,
     legalDieValues,
+    modifierText,
     peekCurrentDecision,
     pumpRound,
     rewindIndexForRow,
     rowIsResolved,
+    rowStateLabel,
     sheetMemoryFromAnswers,
     type DieTrainDie,
     type FrozenRound,
@@ -102,7 +103,16 @@
   // §10.3/§10.4) can discard an earlier answer that a side-channel set would keep reporting after
   // it no longer happened.
   let latestProgress = $state<RoundProgress | null>(null);
-  let frozen = $state<FrozenRound | null>(null);
+  /** The round this sheet committed and holds on screen until `Apply`; `null` while live. Rebuilt
+   *  from its snapshot and the log exactly like every past round (`frozenRoundFrom`), so the held
+   *  sheet and its later log entry are one rendering. A round the live battle has not committed
+   *  (a step back, a battle loaded from elsewhere) is dropped before the effect below clears it. */
+  let frozenRound = $state<number | null>(null);
+  const frozen = $derived.by((): FrozenRound | null => {
+    if (frozenRound === null || frozenRound > battleState.round) return null;
+    const start = snapshots[frozenRound - 1];
+    return start === undefined ? null : frozenRoundFrom(start, frozenRound, battleState.log);
+  });
   let headExpanded = $state(untrack(() => initialHeadExpanded));
   let announcement = $state('');
 
@@ -147,7 +157,7 @@
       lastSeenRound = battleState.round;
       if (frozen === null) latestProgress = null;
       if (wentBackwards) {
-        frozen = null;
+        frozenRound = null;
         latestProgress = null;
         revealHero = null;
         revealCursor = 0;
@@ -167,11 +177,7 @@
   const roundHeroes = $derived(frozen?.heroes ?? battleState.heroes);
   const progress = $derived(frozen?.progress ?? latestProgress);
   /** The row currently being revealed, one die at a time (spec §10.7) — `null` outside a reveal. */
-  const revealDice = $derived(
-    revealHero === null || progress === null
-      ? null
-      : dieTrainReveal(progress, revealHero, battleState.roundDieOverrides),
-  );
+  const revealDice = $derived(revealHero === null ? null : revealDiceFor(revealHero));
   const rows = $derived(
     frozen?.rows ??
       buildRows(
@@ -215,57 +221,17 @@
   );
   const headOpen = $derived(headExpanded || headHasSomethingToSay);
 
-  /** This round's temporary modifiers for `hero` (spec §10.6's "each hero's temporary modifier"):
-   *  the round's own progress where it has any — a herb spent this round is already in
-   *  `strModifier` there — falling back to the round-start values a config edit put on him.
-   *  Shared by the live head (`progress`) and a past round's log entry (`past.progress`) — both
-   *  read the same `RoundProgressHero.wpModifier`/`strModifier`, captured before `RCLOSE` clears
-   *  them, so this is one function rather than a live version and a log version. */
-  function modifiersOf(
-    hero: HeroState,
-    fromRoundProgress: RoundProgress | null,
-  ): { willpower: number; strength: number } {
-    const fromProgress = fromRoundProgress?.heroes.find((p) => p.hero === hero.kind);
-    return {
-      willpower: fromProgress?.wpModifier ?? hero.wpModifier,
-      strength: fromProgress?.strModifier ?? hero.strModifier,
-    };
-  }
-
   /** Gives one answer and keeps the sheet's own two snapshots in step with it. Once the result is
-   *  not `awaiting` the round has committed: it is now frozen and nothing more may be answered into it.
-   *
-   *  The frozen sheet is built from the values that existed *before* the commit (the round's
-   *  starting roster, its answers including this one) plus `roundProgress` from the result, which
-   *  the engine captures after the creature's roll and before the loss is applied. Reading any of
-   *  it back off the committed `battleState` would show the aftermath instead of the round. */
+   *  not `awaiting` the round has committed: it is now frozen and nothing more may be answered
+   *  into it. */
   function submit(answer: Answer, at?: number): StepResult {
-    const roundStartHeroes = battleState.heroes;
     const roundNumberBefore = battleState.round + 1;
-    const answersAfter =
-      at === undefined
-        ? [...battleState.roundAnswers, answer]
-        : [...battleState.roundAnswers.slice(0, at), answer];
-    const memoryAfter = sheetMemoryFromAnswers({ ...battleState, roundAnswers: answersAfter });
-
     const result = onStep(answer, at);
     if (result.kind === 'awaiting') {
       latestProgress = result.at.roundProgress;
       return result;
     }
-    frozen = {
-      round: roundNumberBefore,
-      progress: result.roundProgress,
-      rows: buildRows(
-        roundStartHeroes,
-        result.roundProgress,
-        null,
-        memoryAfter.leftHeroes,
-        memoryAfter.withdrawnHeroes,
-      ),
-      memory: memoryAfter,
-      heroes: roundStartHeroes,
-    };
+    frozenRound = roundNumberBefore;
     latestProgress = null;
     return result;
   }
@@ -454,7 +420,9 @@
   }
 
   /** A row affordance's answer — leave, withdraw, rune stone, brew, herb, shield or wizard flip. */
-  function answerFor<Id extends Exclude<Answer['id'], 'DP-ARCHER-STOP'>>(
+  type RowDecisionId = Exclude<Answer['id'], 'DP-ARCHER-STOP'>;
+
+  function answerFor<Id extends RowDecisionId>(
     hero: HeroKind,
     id: Id,
     value: Extract<Answer, { id: Id }>['value'],
@@ -470,7 +438,7 @@
    *  answered, and this is the operator's own acknowledgement that they are done reading it. The
    *  sheet then shows the round that has already started underneath. */
   function applyRound(): void {
-    frozen = null;
+    frozenRound = null;
     latestProgress = null;
     lastSeenRound = battleState.round;
   }
@@ -488,21 +456,6 @@
       else next();
     }
   });
-
-  function rowStateLabel(row: RoundSheetHeroRow): string {
-    switch (row.state) {
-      case 'left':
-        return m.round_sheet_left_status();
-      case 'withdrawn':
-        return m.round_sheet_withdrawn_status();
-      case 'not-started':
-        return m.round_sheet_not_started();
-      case 'current':
-        return m.round_sheet_rolling_next();
-      case 'done':
-        return String(heroRowValue(row) ?? 0);
-    }
-  }
 </script>
 
 <div class="panel flex flex-col gap-3 p-4">
@@ -584,7 +537,7 @@
           <div class="head-rows">
             <div class="head-grid">
               {#each roundHeroes.filter((h) => h.participating) as hero (hero.kind)}
-                {@const mods = modifiersOf(hero, progress)}
+                {@const mods = modifierText(hero, progress)}
                 <div class="head-row">
                   <span>{HERO_EMOJI[hero.kind]} {heroLabel(hero.kind)}</span>
                   <span class="text-xs text-(--color-ink-soft)">
@@ -593,14 +546,8 @@
                     {:else if memory.hoursPaid.has(hero.kind)}
                       {m.round_sheet_head_hour_paid()}
                     {/if}
-                    {#if mods.willpower !== 0 || mods.strength !== 0}
-                      &middot;
-                      <strong class="nums">
-                        {m.round_sheet_head_modifier({
-                          willpower: formatSigned(mods.willpower),
-                          strength: formatSigned(mods.strength),
-                        })}
-                      </strong>
+                    {#if mods !== null}
+                      &middot; <strong class="nums">{mods}</strong>
                     {/if}
                   </span>
                   <div class="flex flex-wrap gap-2">
@@ -674,6 +621,24 @@
       </div>
     {/snippet}
 
+    <!-- One row affordance's buttons — leave, withdraw, rune stone, brew, herb, shield or flip. -->
+    {#snippet choices(
+      hero: HeroKind,
+      id: RowDecisionId,
+      options: { value: Answer['value']; label: string }[],
+    )}
+      {#each options as option, index (index)}
+        <button
+          type="button"
+          class="selector-tab"
+          onclick={() =>
+            answerRow(hero, rowDecision(id, hero), { id, value: option.value, ...human } as Answer)}
+        >
+          {option.label}
+        </button>
+      {/each}
+    {/snippet}
+
     <!-- The sheet (spec §10.2): one row per participating hero, the creature last. -->
     <div class="flex flex-col divide-y divide-(--color-rule)">
       {#each rows as row (row.hero)}
@@ -736,23 +701,18 @@
         {/if}
         {#if revealHero === row.hero && revealDice !== null}
           {@const die = revealDice[revealCursor]}
+          {@const groupLabel = m.round_sheet_die_train_group_label({
+            hero: heroLabel(row.hero),
+            index: revealCursor + 1,
+            count: revealDice.length,
+          })}
           {#if die !== undefined}
             <div class="flex flex-wrap items-center gap-2 py-2 pl-4 text-sm">
-              <span class="text-(--color-ink-soft)">
-                {m.round_sheet_die_train_group_label({
-                  hero: heroLabel(row.hero),
-                  index: revealCursor + 1,
-                  count: revealDice.length,
-                })}
-              </span>
+              <span class="text-(--color-ink-soft)">{groupLabel}</span>
               {@render dieChips(
                 die.die,
                 die.override ?? die.natural,
-                m.round_sheet_die_train_group_label({
-                  hero: heroLabel(row.hero),
-                  index: revealCursor + 1,
-                  count: revealDice.length,
-                }),
+                groupLabel,
                 die.drawIndex,
                 (value) => void chooseTrainDie(row.hero, die, value),
               )}
@@ -760,10 +720,7 @@
           {/if}
         {/if}
         {#if revealHero !== row.hero}
-          {@const landedDice =
-            progress === null
-              ? null
-              : dieTrainReveal(progress, row.hero, battleState.roundDieOverrides)}
+          {@const landedDice = revealDiceFor(row.hero)}
           {#if landedDice !== null && landedDice.length > 0}
             <!-- Tap-to-edit (spec §10.3, §10.7's "tapping any die starts the train from there"):
                every landed die stays a tap target for the rest of the round, whether or not the
@@ -796,125 +753,63 @@
            only appears once `findRowDecision` confirms the round has actually reached it this
            round; there is nothing to answer before then (spec §10.6's "which hero rolls next
            needs no UI" does not extend to answering a decision the round has not yielded yet). -->
-        {@const heroState = battleState.heroes.find((h) => h.kind === row.hero)}
-        {#if heroState?.items.runeStones}
-          {@const dp = findRowDecision(rowDecision('DP-RUNESTONE', row.hero))}
-          {#if dp?.id === 'DP-RUNESTONE'}
-            <div class="flex flex-wrap items-center gap-2 py-1 pl-4 text-xs">
-              <button
-                type="button"
-                class="selector-tab"
-                onclick={() => answerFor(row.hero, 'DP-RUNESTONE', 'own-dice')}
-              >
-                {m.round_sheet_runestone_own_dice()}
-              </button>
-              <button
-                type="button"
-                class="selector-tab"
-                onclick={() => answerFor(row.hero, 'DP-RUNESTONE', 'black-die')}
-              >
-                {m.round_sheet_runestone_black_die()}
-              </button>
-            </div>
-          {/if}
-        {/if}
-        {#if heroState !== undefined && heroState.items.brewPortions > 0}
-          {@const dp = findRowDecision(rowDecision('DP-BREW', row.hero))}
-          {#if dp?.id === 'DP-BREW'}
-            <div class="flex flex-col gap-1 py-1 pl-4 text-xs">
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="nums">{dp.doubledValue}</span>
-                <button
-                  type="button"
-                  class="selector-tab"
-                  onclick={() => answerFor(row.hero, 'DP-BREW', 'drink')}
-                >
-                  {m.round_sheet_brew_drink()}
-                </button>
-                <button
-                  type="button"
-                  class="selector-tab"
-                  onclick={() => answerFor(row.hero, 'DP-BREW', 'decline')}
-                >
-                  {m.round_sheet_brew_decline()}
-                </button>
-              </div>
-              <!-- The rules remark (spec §10.3), on the notes row of the affordance it remarks on:
-                 a plain, undismissable note about play order, never a validate() issue — it
-                 remarks on an *action* the table might take, not on the state. -->
-              <p role="note" class="text-(--color-ink-soft)">{m.round_sheet_rules_remark_brew()}</p>
-            </div>
-          {/if}
-        {/if}
-        {#if heroState !== undefined && heroState.items.herbs.length > 0}
-          {@const dp = findRowDecision(rowDecision('DP-HERB', row.hero))}
-          {#if dp?.id === 'DP-HERB'}
-            <div class="flex flex-wrap items-center gap-2 py-1 pl-4 text-xs">
-              {#each dp.availableTokens as token (token.tokenIndex)}
-                <button
-                  type="button"
-                  class="selector-tab"
-                  onclick={() =>
-                    answerFor(row.hero, 'DP-HERB', {
-                      decision: 'use',
-                      tokenIndex: token.tokenIndex,
-                    })}
-                >
-                  {m.round_sheet_herb_use({ bonus: token.bonus })}
-                </button>
-              {/each}
-              <button
-                type="button"
-                class="selector-tab"
-                onclick={() => answerFor(row.hero, 'DP-HERB', { decision: 'none' })}
-              >
-                {m.round_sheet_herb_none()}
-              </button>
-            </div>
-          {/if}
-        {/if}
-        {#if heroState?.items.shieldUses}
-          {@const dp = findRowDecision(rowDecision('DP-SHIELD', row.hero))}
-          {#if dp?.id === 'DP-SHIELD'}
-            <div class="flex flex-wrap items-center gap-2 py-1 pl-4 text-xs">
-              <span class="nums">{dp.lossIfUnshielded}</span>
-              <button
-                type="button"
-                class="selector-tab"
-                onclick={() => answerFor(row.hero, 'DP-SHIELD', 'shield')}
-              >
-                {m.round_sheet_shield_raise()}
-              </button>
-              <button
-                type="button"
-                class="selector-tab"
-                onclick={() => answerFor(row.hero, 'DP-SHIELD', 'no-shield')}
-              >
-                {m.round_sheet_shield_no_shield()}
-              </button>
-            </div>
-          {/if}
-        {/if}
-        {@const flipDp = findRowDecision(rowDecision('DP-WIZARD-FLIP', row.hero))}
-        {#if flipDp?.id === 'DP-WIZARD-FLIP'}
+        {@const runestone = findRowDecision(rowDecision('DP-RUNESTONE', row.hero))}
+        {#if runestone !== null}
           <div class="flex flex-wrap items-center gap-2 py-1 pl-4 text-xs">
-            {#each flipDp.keptDice as face, dieIndex (dieIndex)}
-              <button
-                type="button"
-                class="selector-tab"
-                onclick={() =>
-                  answerFor(row.hero, 'DP-WIZARD-FLIP', { decision: 'flip', dieIndex })}
-              >
-                {m.round_sheet_wizard_flip_action({ value: String(face) })}
-              </button>
-            {/each}
-            <button
-              type="button"
-              class="selector-tab"
-              onclick={() => answerFor(row.hero, 'DP-WIZARD-FLIP', { decision: 'decline' })}
-            >
-              {m.round_sheet_wizard_flip_decline()}
-            </button>
+            {@render choices(row.hero, 'DP-RUNESTONE', [
+              { value: 'own-dice', label: m.round_sheet_runestone_own_dice() },
+              { value: 'black-die', label: m.round_sheet_runestone_black_die() },
+            ])}
+          </div>
+        {/if}
+        {@const brew = findRowDecision(rowDecision('DP-BREW', row.hero))}
+        {#if brew?.id === 'DP-BREW'}
+          <div class="flex flex-col gap-1 py-1 pl-4 text-xs">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="nums">{brew.doubledValue}</span>
+              {@render choices(row.hero, 'DP-BREW', [
+                { value: 'drink', label: m.round_sheet_brew_drink() },
+                { value: 'decline', label: m.round_sheet_brew_decline() },
+              ])}
+            </div>
+            <!-- The rules remark (spec §10.3), on the notes row of the affordance it remarks on:
+               a plain, undismissable note about play order, never a validate() issue — it
+               remarks on an *action* the table might take, not on the state. -->
+            <p role="note" class="text-(--color-ink-soft)">{m.round_sheet_rules_remark_brew()}</p>
+          </div>
+        {/if}
+        {@const herb = findRowDecision(rowDecision('DP-HERB', row.hero))}
+        {#if herb?.id === 'DP-HERB'}
+          <div class="flex flex-wrap items-center gap-2 py-1 pl-4 text-xs">
+            {@render choices(row.hero, 'DP-HERB', [
+              ...herb.availableTokens.map((token) => ({
+                value: { decision: 'use' as const, tokenIndex: token.tokenIndex },
+                label: m.round_sheet_herb_use({ bonus: token.bonus }),
+              })),
+              { value: { decision: 'none' }, label: m.round_sheet_herb_none() },
+            ])}
+          </div>
+        {/if}
+        {@const shield = findRowDecision(rowDecision('DP-SHIELD', row.hero))}
+        {#if shield?.id === 'DP-SHIELD'}
+          <div class="flex flex-wrap items-center gap-2 py-1 pl-4 text-xs">
+            <span class="nums">{shield.lossIfUnshielded}</span>
+            {@render choices(row.hero, 'DP-SHIELD', [
+              { value: 'shield', label: m.round_sheet_shield_raise() },
+              { value: 'no-shield', label: m.round_sheet_shield_no_shield() },
+            ])}
+          </div>
+        {/if}
+        {@const flip = findRowDecision(rowDecision('DP-WIZARD-FLIP', row.hero))}
+        {#if flip?.id === 'DP-WIZARD-FLIP'}
+          <div class="flex flex-wrap items-center gap-2 py-1 pl-4 text-xs">
+            {@render choices(row.hero, 'DP-WIZARD-FLIP', [
+              ...flip.keptDice.map((face, dieIndex) => ({
+                value: { decision: 'flip' as const, dieIndex },
+                label: m.round_sheet_wizard_flip_action({ value: String(face) }),
+              })),
+              { value: { decision: 'decline' }, label: m.round_sheet_wizard_flip_decline() },
+            ])}
           </div>
         {/if}
       {/each}
@@ -965,70 +860,7 @@
     </div>
   {/if}
 
-  <!-- The log (spec §10.12): the current sheet, then every applied round frozen below it, in the
-       same scroll — no second rendering and nothing bespoke for focus or announcement. -->
-  {#if pastRounds.length > 0}
-    <div class="flex flex-col gap-2 border-t border-(--color-rule) pt-3">
-      <h3 class="text-sm text-(--color-ink-soft)">{m.round_sheet_log_heading()}</h3>
-      {#each pastRounds as past (past.round)}
-        {@const pastHeroesValue = committedHeroesValue(past.rows, past.progress.allyBonus)}
-        {@const pastCreatureValue = creatureRowValue(past.progress)}
-        <details>
-          <summary class="cursor-pointer text-sm">
-            {m.round_sheet_log_round_summary({
-              round: past.round,
-              heroes: pastHeroesValue === null ? '—' : String(pastHeroesValue),
-              creature: pastCreatureValue === null ? '—' : String(pastCreatureValue),
-            })}
-          </summary>
-          <!-- The full sheet (spec §10.12), not a second, thinner summary: the same head's-hours
-               line, the same per-hero modifiers and landed dice the live sheet shows, all read
-               straight off `past.memory`/`past.progress` — nothing here is recomputed. -->
-          <p class="pl-4 text-xs text-(--color-ink-soft)">
-            {m.round_sheet_head_hours_line({
-              hours: past.memory.hoursPaid.size,
-              overtime: past.memory.overtimePaid.size,
-            })}
-          </p>
-          <div class="flex flex-col divide-y divide-(--color-rule) pl-4 text-sm">
-            {#each past.rows as row (row.hero)}
-              {@const heroState = past.heroes.find((h) => h.kind === row.hero)}
-              {@const mods = heroState === undefined ? null : modifiersOf(heroState, past.progress)}
-              {@const dice = dieTrainReveal(past.progress, row.hero, [])}
-              <div class="flex flex-wrap items-center justify-between gap-2 py-1">
-                <span>{HERO_EMOJI[row.hero]} {heroLabel(row.hero)}</span>
-                <span class="flex flex-wrap items-center gap-2 text-xs text-(--color-ink-soft)">
-                  {#if dice !== null && dice.length > 0}
-                    <span class="nums">{dice.map((die) => die.natural).join(', ')}</span>
-                  {/if}
-                  {#if mods !== null && (mods.willpower !== 0 || mods.strength !== 0)}
-                    <span class="nums">
-                      {m.round_sheet_head_modifier({
-                        willpower: formatSigned(mods.willpower),
-                        strength: formatSigned(mods.strength),
-                      })}
-                    </span>
-                  {/if}
-                </span>
-                <span class="nums">{rowStateLabel(row)}</span>
-              </div>
-            {/each}
-            <div
-              class="flex flex-wrap items-center justify-between gap-2 py-1 text-(--color-ink-soft)"
-            >
-              <span>{PANEL_EMOJI.creature} {m.panel_creature()}</span>
-              <span class="nums">
-                {pastCreatureValue === null
-                  ? m.round_sheet_not_started()
-                  : String(pastCreatureValue)}
-              </span>
-            </div>
-          </div>
-          {@render marginalLines(past.round)}
-        </details>
-      {/each}
-    </div>
-  {/if}
+  <RoundLog {pastRounds} {marginalLines} />
 
   <!-- Focus contract (spec §10.5): every other change is announced politely and steals nothing. -->
   <p aria-live="polite" class="sr-only">{announcement}</p>

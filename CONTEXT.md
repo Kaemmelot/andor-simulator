@@ -155,7 +155,7 @@ The human-facing handle identifying the start of a battle, drawn when the battle
 _Avoid_: Random seed vs. state used interchangeably
 
 **Run**:
-One execution of many simulated **fights** from a single starting **battle state**, identified by its **run seed** — what **odds** does, and what **autopilot** does to report the statistics from the live state. At most one run is ever in flight; a change to the state supersedes it rather than queueing behind it.
+One execution of many simulated **fights** from a single starting **battle state**, identified by its **run seed** — what **odds** does, and what **autopilot** does to report the statistics from the live state. At most one run is ever in flight; a change to the state supersedes it rather than queueing behind it. A run started mid-round holds fixed this round's answers and every die already drawn; only what is still to be drawn varies.
 _Avoid_: Simulation, batch, job
 
 **Auto-run**:

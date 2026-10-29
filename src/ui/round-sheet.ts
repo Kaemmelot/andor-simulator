@@ -22,6 +22,8 @@ import {
   roundDecisions,
   step as engineStep,
 } from '../engine';
+import { m } from '../i18n';
+import { formatSigned } from './format';
 
 /** The blocking moments ticket 15 answers (spec §10.5): the archer's roll-again/stop is the only
  *  decision `play` ever pauses the sheet on. Every other id gets `defaultAnswerFor`'s default and
@@ -238,6 +240,37 @@ export function pumpRound(
     point = result.at;
   }
   return point?.roundProgress ?? null;
+}
+
+/** A row's status cell: its battle value once resolved, otherwise what it is waiting on. */
+export function rowStateLabel(row: RoundSheetHeroRow): string {
+  switch (row.state) {
+    case 'left':
+      return m.round_sheet_left_status();
+    case 'withdrawn':
+      return m.round_sheet_withdrawn_status();
+    case 'not-started':
+      return m.round_sheet_not_started();
+    case 'current':
+      return m.round_sheet_rolling_next();
+    case 'done':
+      return String(heroRowValue(row) ?? 0);
+  }
+}
+
+/** This round's temporary modifiers for `hero` (spec §10.6's "each hero's temporary modifier"),
+ *  as the head and the log print them — `null` when both are 0. The round's own progress where it
+ *  has any (a herb spent this round is already in `strModifier` there, captured before `RCLOSE`
+ *  clears it), falling back to the round-start values a config edit put on him. */
+export function modifierText(hero: HeroState, progress: RoundProgress | null): string | null {
+  const fromProgress = progress?.heroes.find((p) => p.hero === hero.kind);
+  const willpower = fromProgress?.wpModifier ?? hero.wpModifier;
+  const strength = fromProgress?.strModifier ?? hero.strModifier;
+  if (willpower === 0 && strength === 0) return null;
+  return m.round_sheet_head_modifier({
+    willpower: formatSigned(willpower),
+    strength: formatSigned(strength),
+  });
 }
 
 /** One hero row's battle value — strength, this round's strength modifier, and the die that

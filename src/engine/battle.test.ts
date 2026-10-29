@@ -175,6 +175,77 @@ describe('reseed', () => {
     reseed(original, 6);
     expect(original).toEqual(before);
   });
+
+  /** Steps `initial` with `pick` until `stopAt` says the pending decision is the one to pause on. */
+  function pauseAt(
+    initial: BattleState,
+    stopAt: (dp: DecisionPoint, seen: number) => boolean,
+    pick: (dp: DecisionPoint) => Answer['value'] = defaultPick,
+  ): Extract<StepResult, { kind: 'awaiting' }> {
+    let result = step(initial);
+    for (let seen = 0; seen < 500; seen += 1) {
+      if (result.kind !== 'awaiting') throw new Error('the round committed before the pause point');
+      if (stopAt(result.at, seen)) return result;
+      result = step(result.state, answerFor(result.at, pick));
+    }
+    throw new Error('pauseAt: no pause point');
+  }
+
+  it('mid-round, keeps every die already drawn and lets only the rest vary (spec §11.6)', () => {
+    const paused = pauseAt(
+      makeState({ heroes: [makeHero('archer', { currentWillpower: 14 })] }),
+      (dp) => dp.id === 'DP-ARCHER-STOP' && dp.diceRolled === 2,
+      (dp) => (dp.id === 'DP-ARCHER-STOP' ? 'continue' : defaultPick(dp)),
+    );
+    if (paused.at.id !== 'DP-ARCHER-STOP') throw new Error('unreachable');
+
+    const laterFaces = new Set<number>();
+    for (let seed = 1; seed <= 40; seed += 1) {
+      const resumed = step(reseed(paused.state, seed));
+      if (resumed.kind !== 'awaiting' || resumed.at.id !== 'DP-ARCHER-STOP') {
+        throw new Error('expected the reseeded fight to pause on the same archer stop');
+      }
+      expect(resumed.at.die).toBe(paused.at.die);
+      const onward = step(
+        resumed.state,
+        answerFor(resumed.at, () => 'continue'),
+      );
+      if (onward.kind === 'awaiting' && onward.at.id === 'DP-ARCHER-STOP')
+        laterFaces.add(onward.at.die);
+    }
+    expect(laterFaces.size).toBeGreaterThan(1);
+  });
+
+  it('mid-round, replays answers whose existence depended on the dice (the second shield)', () => {
+    const shielded = { items: { ...makeHero('warrior').items, shieldUses: 2 as const } };
+    const paused = pauseAt(
+      makeState({
+        heroes: [makeHero('warrior', shielded), makeHero('dwarf', shielded)],
+        // Strong enough that the heroes usually lose a round, close enough that a reroll often wins.
+        creature: makeCreature({ strength: 20, health: { unit: 'willpower', current: 30 } }),
+      }),
+      (dp, seen) => dp.id === 'DP-SHIELD' && dp.hero === 'dwarf' && seen > 0,
+      (dp) => (dp.id === 'DP-SHIELD' ? 'no-shield' : defaultPick(dp)),
+    );
+    for (let seed = 1; seed <= 40; seed += 1) {
+      const resumed = step(reseed(paused.state, seed));
+      expect(resumed.kind === 'awaiting' && resumed.at).toEqual(paused.at);
+    }
+  });
+
+  it('mid-round, leaves an override the table already set as it was', () => {
+    const paused = pauseAt(
+      makeState({ heroes: [makeHero('archer', { currentWillpower: 14 })] }),
+      (dp) => dp.id === 'DP-ARCHER-STOP',
+    );
+    const override = { value: 6, replacedValue: 2 };
+    const copy = reseed({ ...paused.state, roundDieOverrides: [override] }, 99);
+    expect(copy.roundDieOverrides).toEqual([override]);
+  });
+
+  it('between rounds, pins nothing', () => {
+    expect(reseed(makeState(), 7).roundDieOverrides).toEqual([]);
+  });
 });
 
 function structuredCloneCompat<T>(value: T): T {
