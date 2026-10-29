@@ -154,6 +154,22 @@ describe('the worker message boundary', () => {
     }
   });
 
+  it('leaves a benched hero out of the aggregate', async () => {
+    const template = makeTemplate({
+      heroes: [makeHero(), makeHero({ kind: 'wizard', participating: false })],
+    });
+    send({
+      type: 'run',
+      runId: 1,
+      state: template,
+      options: { stopping: { kind: 'fixed', fightCap: 64 }, histogram: false },
+    });
+
+    const done = await waitFor((m) => m.type === 'done' && m.runId === 1);
+    if (done.type !== 'done') throw new Error('unreachable');
+    expect(done.aggregate.heroes.map((hero) => hero.kind)).toEqual(['warrior']);
+  });
+
   it('drops a stale runId and never reports for it', async () => {
     const template = makeTemplate();
     send({

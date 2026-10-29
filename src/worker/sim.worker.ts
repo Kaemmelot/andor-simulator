@@ -162,7 +162,11 @@ async function runFights(runId: number, template: BattleState, options: RunOptio
   const loopBound = stopping.kind === 'fixed' ? stopping.fightCap : stopping.maxFights;
   const startTime = performance.now();
   let lastStreamTime = startTime;
-  let aggregate: Aggregate = createAggregate(template.heroes.map((hero) => hero.kind));
+  // Only heroes who start the fight: a benched hero would otherwise read as knocked out in every
+  // fight, since he ends it not participating without ever having left.
+  let aggregate: Aggregate = createAggregate(
+    template.heroes.filter((hero) => hero.participating).map((hero) => hero.kind),
+  );
   let i = 0;
 
   function done(reason: DoneReason, now: number): void {
