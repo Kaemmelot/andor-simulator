@@ -145,8 +145,7 @@ export function buildRows(
     });
 }
 
-/** Finds the latest index into `roundAnswers` (and `pendingAnswers`, which mirrors it 1:1 —
- *  `AppState.step` grows both together) whose decision matches `predicate`, by replaying the
+/** Finds the latest index into `roundAnswers` whose decision matches `predicate`, by replaying the
  *  round from its start. `LogEntry` carries no `hero` field, so recovering "which index was hero
  *  X's `DP-RUNESTONE`" means re-asking the engine what each position's decision actually was —
  *  the only way a row affordance can be "tappable whenever" (spec §10.5) is to find its own

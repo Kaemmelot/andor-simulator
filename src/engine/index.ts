@@ -38,6 +38,7 @@ export {
   effectiveCreatureWillpower,
   effectiveWillpower,
   loadBattleState,
+  playRound,
   reseed,
   step,
 } from './battle';
@@ -71,16 +72,6 @@ export { deriveFightSeed } from './rng';
 export type { PrngState } from './rng';
 
 export { diceCountForWillpower } from './dice';
-
-export {
-  ARCHER_OPTIMAL_STOPPING,
-  BLACK_DIE_EXPECTED_VALUE,
-  RUNE_STONE_ROWS,
-  archerOptimalStopping,
-  blackDieWinsEveryShippedRow,
-  expectedValue,
-} from './expectations';
-export type { ArcherStoppingRow } from './expectations';
 
 // `validate` is UI-facing and is re-exported here because `ui/*` may reach the engine through this
 // file only (spec §2.3, §5.11). This is a barrel re-export and not a dependency: no engine module

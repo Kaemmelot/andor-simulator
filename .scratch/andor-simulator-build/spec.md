@@ -712,7 +712,9 @@ keeping the issue list in derived state is what makes a warning appear beside a 
 
 **Errors block the Run button. Warnings block nothing** — not running, not loading a history entry.
 
-- **Error**: no participating hero; a creature already at 0 health in a round-0 state.
+- **Error**: no participating hero; a creature already at 0 health in a round-0 state; a creature
+  willpower with no dice row for its die (the engine has nothing to roll); a dragon, until ticket 21
+  teaches the engine its cards.
 - **Warning**: strength off 1–14; willpower off 1–20; a creature strength with no field on the
   display (a *refusal* would be wrong — custom creatures and unmodelled legend variants are real);
   duplicate cards in a dragon stack (tolerated for the reader's sake, never generated); two +3 herb
@@ -1536,8 +1538,9 @@ effects versus a gor) for a fixed fight count to give a steady cadence; a time b
 device. **Both constants are named in `config.ts`.**
 
 **Cancellation is cooperative**, so cancel latency is one batch. `terminate()` survives only as an escape
-hatch when the worker fails to acknowledge a cancel within a timeout — a bug backstop, never the normal
-path.
+hatch when the worker sends nothing at all within a timeout of a cancel — a bug backstop, never the
+normal path. *Any* message counts as proof of life, not only the acknowledgment: a run superseded by
+the next `run` is dropped without one, so the superseding run's own messages are all there is.
 
 **Between batches the loop yields with a `MessagePort` message, not a timer.** *(Amended after ticket
 14.)* It has to be a **task** and not a microtask, or `self.onmessage` never runs and a cancel could not
@@ -1945,7 +1948,7 @@ both:
   timer, and which is also the right answer away from the harness: nested `setTimeout(0)` is clamped
   to 4 ms past nesting level 5, costing ~6 s of pure idle across §12.2's 100 000-fight ceiling.
 
-`scripts/worker-loop-probe.html` measures the two yield mechanisms against each other, and
+`.scratch/andor-simulator-build/probes/worker-loop-probe.html` measures the two yield mechanisms against each other, and
 `scripts/rail-probe.sh` runs a single rail combo in seconds instead of the full sixteen.
 
 **Every harness wait is on an event the app publishes, never on a delay.** `data-app-ready` marks the
@@ -2111,7 +2114,6 @@ interface HistoryEntry {
   mode: BattleMode
   state: BattleState            // carries its own schemaVersion; 'odds': the round-0 configuration
   snapshots: BattleState[]      // per round; empty for 'odds'
-  pendingAnswers: LogEntry[]    // answers given so far in the unfinished round
   decisionLog: LogEntry[]       // empty for 'odds'
   winChanceTrace: TracePoint[]  // §8.7; empty for 'odds' only
   aggregate: StoredAggregate | null   // null IS staleness 'absent'

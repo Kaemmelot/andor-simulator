@@ -16,6 +16,7 @@ import { policy } from '../engine/policy';
 import { createDefaultBattleState } from './bootstrap';
 import { createAppState } from './app-state.svelte';
 import { DEFAULT_SETTINGS } from './settings';
+import { toStoredAggregate } from './run';
 import type { AndorStorage, HistoryEntry, LiveRecord, SettingKey } from '../storage';
 import type { CancelReason, RunOptions, WorkerToMainMessage } from '../protocol';
 import type { WorkerClient } from '../worker/client';
@@ -208,7 +209,6 @@ describe('createAppState', () => {
       mode: 'play',
       state: createDefaultBattleState(7),
       snapshots: [],
-      pendingAnswers: [],
       decisionLog: [],
       winChanceTrace: [],
       aggregate: null,
@@ -432,7 +432,6 @@ describe('view versus adopt (spec §14.2)', () => {
       mode: 'odds',
       state: createDefaultBattleState(99),
       snapshots: [],
-      pendingAnswers: [],
       decisionLog: [],
       winChanceTrace: [],
       aggregate: null,
@@ -461,7 +460,6 @@ describe('view versus adopt (spec §14.2)', () => {
       mode: 'odds',
       state: createDefaultBattleState(99),
       snapshots: [],
-      pendingAnswers: [],
       decisionLog: [],
       winChanceTrace: [],
       aggregate: null,
@@ -494,7 +492,6 @@ describe('view versus adopt (spec §14.2)', () => {
       mode: 'odds',
       state: createDefaultBattleState(99),
       snapshots: [],
-      pendingAnswers: [],
       decisionLog: [],
       winChanceTrace: [],
       aggregate: null,
@@ -569,7 +566,7 @@ describe('stepping (spec §5.4, §14.7)', () => {
       throw new Error('expected the dwarfs DP-RETREAT next');
     }
     appState.step(stay);
-    expect(appState.pendingAnswers).toHaveLength(2);
+    expect(appState.battleState.roundAnswers).toHaveLength(2);
 
     // Re-answer index 0 (the warrior) with `leave` instead — this must discard the dwarfs
     // already-given answer (index 1) too, since the round replays from round-start plus the
@@ -582,8 +579,6 @@ describe('stepping (spec §5.4, §14.7)', () => {
     };
     const reanswered = appState.step(leave, 0);
 
-    expect(appState.pendingAnswers).toHaveLength(1);
-    expect(appState.pendingAnswers[0]?.answer).toBe('leave');
     expect(appState.battleState.roundAnswers).toHaveLength(1);
     expect(appState.battleState.roundAnswers[0]).toEqual(leave);
     // The dwarfs DP-RETREAT is asked again — his prior `stay` never happened in this replay.
@@ -899,7 +894,6 @@ function liveRecordWithSeed(seed: number): LiveRecord {
     mode: 'odds',
     state: createDefaultBattleState(seed),
     snapshots: [],
-    pendingAnswers: [],
     decisionLog: [],
     winChanceTrace: [],
     aggregate: null,
@@ -917,6 +911,35 @@ describe('another tab and failed saves (spec §14.7, §14.8)', () => {
       expect(appState.updatedInAnotherTab).toBe(true);
       vi.advanceTimersByTime(UPDATED_ELSEWHERE_NOTE_MS);
       expect(appState.updatedInAnotherTab).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not re-run numbers another tab has already brought up to date', async () => {
+    // Two tabs re-running each other's finished result would never stop: each run's progress
+    // writes wake the other tab, which re-runs and wakes this one back.
+    vi.useFakeTimers();
+    try {
+      const { worker, fake } = await setup();
+      fake.writeFromOtherTab({
+        ...liveRecordWithSeed(77),
+        aggregate: toStoredAggregate(makeAggregate(), '1.0.0', 'current'),
+      });
+      await vi.advanceTimersByTimeAsync(DEFAULT_DEBOUNCE_MS);
+      expect(worker.runs).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('still auto-runs a document another tab left without current numbers', async () => {
+    vi.useFakeTimers();
+    try {
+      const { worker, fake } = await setup();
+      fake.writeFromOtherTab(liveRecordWithSeed(77));
+      await vi.advanceTimersByTimeAsync(DEFAULT_DEBOUNCE_MS);
+      expect(worker.runs).toHaveLength(1);
     } finally {
       vi.useRealTimers();
     }

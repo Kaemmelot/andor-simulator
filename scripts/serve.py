@@ -11,7 +11,8 @@ moment the main thread goes idle, which is *why* the harness can screenshot a 3 
 real milliseconds. The cost is that anything computing off the main thread — a Web Worker running
 a simulation — gets no real time to finish in. Chromium's virtual time is documented to pause while
 network fetches are pending, so one slow request is a way to buy real milliseconds back. Whether
-that is actually true is what virtualtime-probe.html measures; nothing depends on it until it does.
+that is actually true is what .scratch/andor-simulator-build/probes/virtualtime-probe.html
+measures; nothing depends on it until it does.
 """
 
 import sys

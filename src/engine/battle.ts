@@ -4,7 +4,14 @@
 // Dragons are out of scope here (spec §4.3 ticket 04): `step` only plays the
 // `health.unit === 'willpower'` path and throws if handed a `'lives'` creature.
 
-import { SAFETY_ROUND_LIMIT, SCHEMA_VERSION } from '../config';
+import {
+  DEFAULT_BREW_THRESHOLD,
+  DEFAULT_ITEMS_POLICY,
+  DEFAULT_SHIELD_THRESHOLD,
+  DEFAULT_STRENGTH_THRESHOLD,
+  SAFETY_ROUND_LIMIT,
+  SCHEMA_VERSION,
+} from '../config';
 import {
   type CardId,
   type CreaturePreset,
@@ -926,11 +933,14 @@ function cloneCreature(creature: CreatureState): CreatureState {
 }
 
 /**
- * One synchronous generator that suspends by returning. The engine is never `async` and never
- * imports `policy` — it asks by returning `{ kind: 'awaiting' }`, and who answers is the driver's
- * business.
+ * A round's generator, already fast-forwarded through `state.roundAnswers` — the within-round
+ * replay `step` and `playRound` share (spec §5.2).
  */
-export function step(state: BattleState, answer?: Answer): StepResult {
+function resumeRound(state: BattleState): {
+  round: number;
+  generator: Generator<DecisionPoint, RoundResult, Answer>;
+  cursor: IteratorResult<DecisionPoint, RoundResult>;
+} {
   if (state.outcome !== null) {
     throw new Error('battle: step called on a battle that has already ended');
   }
@@ -964,22 +974,12 @@ export function step(state: BattleState, answer?: Answer): StepResult {
     }
     cursor = generator.next(priorAnswer);
   }
+  return { round, generator, cursor };
+}
 
-  if (cursor.done) {
-    if (answer !== undefined) {
-      throw new Error('battle: an answer was given but this round has no pending decision');
-    }
-  } else if (answer !== undefined) {
-    cursor = generator.next(answer);
-  }
+type CommittedRound = Extract<StepResult, { kind: 'done' | 'ready' }>;
 
-  if (!cursor.done) {
-    const roundAnswers =
-      answer !== undefined ? [...state.roundAnswers, answer] : state.roundAnswers;
-    return { kind: 'awaiting', state: { ...state, roundAnswers }, at: cursor.value };
-  }
-
-  const result = cursor.value;
+function commitRound(state: BattleState, round: number, result: RoundResult): CommittedRound {
   const finalState: BattleState = {
     ...state,
     heroes: result.heroes,
@@ -1002,6 +1002,47 @@ export function step(state: BattleState, answer?: Answer): StepResult {
   return result.outcome !== null
     ? { kind: 'done', state: finalState, roundProgress: result.roundProgress }
     : { kind: 'ready', state: finalState, roundProgress: result.roundProgress };
+}
+
+/**
+ * One synchronous generator that suspends by returning. The engine is never `async` and never
+ * imports `policy` — it asks by returning `{ kind: 'awaiting' }`, and who answers is the driver's
+ * business.
+ */
+export function step(state: BattleState, answer?: Answer): StepResult {
+  const { round, generator, cursor: resumed } = resumeRound(state);
+  let cursor = resumed;
+
+  if (cursor.done) {
+    if (answer !== undefined) {
+      throw new Error('battle: an answer was given but this round has no pending decision');
+    }
+  } else if (answer !== undefined) {
+    cursor = generator.next(answer);
+  }
+
+  if (!cursor.done) {
+    const roundAnswers =
+      answer !== undefined ? [...state.roundAnswers, answer] : state.roundAnswers;
+    return { kind: 'awaiting', state: { ...state, roundAnswers }, at: cursor.value };
+  }
+  return commitRound(state, round, cursor.value);
+}
+
+/**
+ * Plays the rest of the round in one pass, asking `answerer` at every decision point — the same
+ * round `step` commits, without replaying the round from its start once per decision (a full
+ * party asks about 14 a round). For drivers that never pause: the worker and `autopilot`.
+ * `answerer` sees the round-start `state`, as a `step`-driven policy does.
+ */
+export function playRound(
+  state: BattleState,
+  answerer: (point: DecisionPoint, state: BattleState) => Answer,
+): CommittedRound {
+  const { round, generator, cursor: resumed } = resumeRound(state);
+  let cursor = resumed;
+  while (!cursor.done) cursor = generator.next(answerer(cursor.value, state));
+  return commitRound(state, round, cursor.value);
 }
 
 function shuffleDragonCardIds(prngState: PrngState): [CardId[], PrngState] {
@@ -1146,7 +1187,12 @@ export function loadBattleState(raw: unknown): LoadResult {
     policy:
       typeof record.policy === 'object' && record.policy !== null
         ? (record.policy as PolicySettings)
-        : { itemsPolicy: 'auto', shieldThreshold: 5, brewThreshold: 3, strengthThreshold: 1 },
+        : {
+            itemsPolicy: DEFAULT_ITEMS_POLICY,
+            shieldThreshold: DEFAULT_SHIELD_THRESHOLD,
+            brewThreshold: DEFAULT_BREW_THRESHOLD,
+            strengthThreshold: DEFAULT_STRENGTH_THRESHOLD,
+          },
     log: Array.isArray(record.log) ? (record.log as LogEntry[]) : [],
     roundAnswers: Array.isArray(record.roundAnswers) ? (record.roundAnswers as Answer[]) : [],
     roundDieOverrides: Array.isArray(record.roundDieOverrides)

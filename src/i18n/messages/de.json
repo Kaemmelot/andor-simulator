@@ -66,6 +66,7 @@
   "issue_hero_willpower_out_of_range": "Willenskraft {value} liegt außerhalb des gedruckten Bereichs {min}-{max}.",
   "issue_creature_strength_not_on_display": "Stärke {value} hat kein Feld auf der Kreaturenanzeige.",
   "issue_creature_willpower_has_no_dice_row": "Für diese Willenskraft gibt es keine Würfelzeile auf der Anzeige.",
+  "issue_dragon_not_supported_yet": "Drachenkämpfe können noch nicht simuliert werden.",
   "issue_duplicate_dragon_card": "Diese Drachenkarte kommt im Stapel mehrfach vor.",
   "issue_too_many_herb_tokens": "{count} +{bonus}er-Kräuter sind zugewiesen, aber es gibt nur {allowed} davon im Spiel.",
   "issue_item_has_no_effect_for_this_hero": "Dieses Item hat für diesen Helden keine Wirkung.",

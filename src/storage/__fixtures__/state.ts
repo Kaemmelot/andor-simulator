@@ -66,7 +66,6 @@ export function makeLiveRecord(overrides: Partial<LiveRecord> = {}): LiveRecord 
     mode: 'odds',
     state: makeState(),
     snapshots: [],
-    pendingAnswers: [],
     decisionLog: [],
     winChanceTrace: [],
     aggregate: null,

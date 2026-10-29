@@ -9,7 +9,7 @@
   ANSWER: it comes back clean. `onupgradeneeded` and `onsuccess` both fire. An earlier run of this
   probe said otherwise, and the app and the spec repeated that for a while — but that run was over
   `file://`, where IndexedDB is refused for opaque origins, so it measured the URL scheme and not
-  the flags. **Serve it over http** (scripts/probe.sh does) or it proves nothing.
+  the flags. **Serve it over http** (.scratch/andor-simulator-build/probes/probe.sh does) or it proves nothing.
 
   What is really going on is a clock, not a store: `--virtual-time-budget` fast-forwards the page
   the instant the main thread idles, so real-time async work gets no real time. Same mechanism
@@ -17,7 +17,7 @@
 
   Run it with the harness's own flags, over http:
 
-    bash scripts/probe.sh
+    bash .scratch/andor-simulator-build/probes/probe.sh
 -->
 <html lang="en">
   <head>

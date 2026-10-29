@@ -222,6 +222,28 @@ describe('createWorkerClient', () => {
       expect(MockWorker.instances).toHaveLength(1);
     });
 
+    it('does not terminate a worker that is busy with the run that superseded the cancelled one', () => {
+      // The worker drops a superseded run silently rather than acknowledging it (spec §11.2), so
+      // the superseding run's own messages are the only proof of life the client gets.
+      const client = createWorkerClient();
+      const firstRunId = client.run({} as never, runOptions);
+      const worker = MockWorker.instances[0]!;
+      const terminateSpy = vi.spyOn(worker, 'terminate');
+
+      client.cancel(firstRunId, 'superseded');
+      const secondRunId = client.run({} as never, runOptions);
+      worker.emit({
+        type: 'progress',
+        runId: secondRunId,
+        aggregate: {} as never,
+        fightsCompleted: 64,
+      });
+      vi.advanceTimersByTime(CANCEL_ACK_TIMEOUT_MS);
+
+      expect(terminateSpy).not.toHaveBeenCalled();
+      expect(MockWorker.instances).toHaveLength(1);
+    });
+
     it('terminates and respawns once when a cancel is never acknowledged', () => {
       const client = createWorkerClient();
       const received: WorkerToMainMessage[] = [];

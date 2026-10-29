@@ -45,7 +45,6 @@ export function createWorkerClient(): WorkerClient {
   // The runId of the most recent `run()` call — both sides drop anything carrying a stale runId
   // (spec §11.2); this is the client's half of that rule.
   let currentRunId: number | null = null;
-  let pendingCancelRunId: number | null = null;
   let cancelTimeoutHandle: ReturnType<typeof setTimeout> | null = null;
 
   function emit(message: WorkerToMainMessage): void {
@@ -55,16 +54,14 @@ export function createWorkerClient(): WorkerClient {
   function clearCancelTimeout(): void {
     if (cancelTimeoutHandle !== null) clearTimeout(cancelTimeoutHandle);
     cancelTimeoutHandle = null;
-    pendingCancelRunId = null;
   }
 
   function handleWorkerMessage(message: WorkerToMainMessage): void {
-    // The acknowledgment itself is evidence the worker is alive, even for a runId the client has
-    // since moved on from — checked before the staleness drop below, or a merely-slow (not stuck)
-    // worker would still get killed by the backstop once its timeout elapses.
-    if (message.type === 'cancelled' && message.runId === pendingCancelRunId) {
-      clearCancelTimeout();
-    }
+    // Any message is evidence the worker is alive, not only the acknowledgment: a superseded run
+    // is dropped without one (spec §11.2), so the superseding run's messages are all there is.
+    // Checked before the staleness drop below, or a merely-slow (not stuck) worker would still get
+    // killed by the backstop once its timeout elapses.
+    clearCancelTimeout();
     if ('runId' in message && message.runId !== currentRunId) return;
     emit(message);
   }
@@ -158,11 +155,9 @@ export function createWorkerClient(): WorkerClient {
       // `terminate()` is a bug backstop, never the normal path (spec §11.4): cooperative
       // cancellation acks within one batch, so this only ever fires against a worker that has
       // stopped yielding entirely.
-      pendingCancelRunId = runId;
       if (cancelTimeoutHandle !== null) clearTimeout(cancelTimeoutHandle);
       cancelTimeoutHandle = setTimeout(() => {
         cancelTimeoutHandle = null;
-        pendingCancelRunId = null;
         worker?.terminate();
         // A stuck worker is treated the same as an uncaught crash (spec §11.1): respawn once,
         // surface the failure, give up on a second occurrence.

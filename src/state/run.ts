@@ -1,26 +1,11 @@
-// Pure helpers around one run of the worker (spec §11, §12) and one answered decision (spec
-// §5.8) — kept free of runes so they are unit-testable without a Svelte component context.
+// Pure helpers around one run of the worker (spec §11, §12) — kept free of runes so they are
+// unit-testable without a Svelte component context.
 
 import { AUTO_RUN_FLOOR_FIGHTS, AUTO_RUN_MAX_FIGHTS } from '../config';
-import type { Answer, DecisionPoint, LogEntry } from '../engine';
 import type { Aggregate } from '../stats';
 import type { Stopping } from '../protocol';
 import type { StoredAggregate } from '../storage';
 import type { Settings } from './settings';
-
-/** The full `LogEntry` for one answer, built at the moment it is given — the legal options a
- *  decision point offered are only ever available then (mirrors `battle.ts`'s own, internal
- *  `makeLogEntry`; a round in progress is not yet in `BattleState.log`, spec §5.8). */
-export function toLogEntry(at: DecisionPoint, answer: Answer): LogEntry {
-  return {
-    round: at.round,
-    id: answer.id,
-    answerer: answer.answerer,
-    answer: answer.value,
-    options: at.legalOptions,
-    rationale: answer.rationale,
-  };
-}
 
 /** A manual Run's stopping rule (spec §12.1) — a fight count, no precision target, no time limit. */
 export function manualStopping(settings: Pick<Settings, 'manualFightCount'>): Stopping {

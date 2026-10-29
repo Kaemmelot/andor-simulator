@@ -7,14 +7,14 @@
 # `sleep 2` gave Chromium its own ERR_CONNECTION_REFUSED page, which dumps a perfectly valid 188 kB
 # of DOM and looks for all the world like a result. render.sh learned this the same way.
 #
-#   bash scripts/probe.sh
+#   bash .scratch/andor-simulator-build/probes/probe.sh
 set -u
-cd "$(dirname "$0")/.." || exit 1
+cd "$(dirname "$0")/../../.." || exit 1
 
 PORT=8935
 PROFILE_DIR="$(mktemp -d)"
 
-python3 scripts/serve.py "$PORT" scripts >/tmp/andor-probe-server.log 2>&1 &
+python3 scripts/serve.py "$PORT" .scratch/andor-simulator-build/probes >/tmp/andor-probe-server.log 2>&1 &
 SERVER_PID=$!
 trap 'kill "$SERVER_PID" 2>/dev/null; rm -rf "$PROFILE_DIR"' EXIT
 

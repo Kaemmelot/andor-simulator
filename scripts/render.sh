@@ -226,7 +226,7 @@ echo "== did the app actually render? =="
 # The screenshots above prove the *page* was fetched, not that the app got past its loading
 # paragraph — and for three tickets it did not: `createAppState` awaits IndexedDB, and under
 # --virtual-time-budget the page's clock fast-forwards past the open before it can settle (IDB
-# itself works fine here — see scripts/idb-probe.html), so every shot was of
+# itself works fine here — see .scratch/andor-simulator-build/probes/idb-probe.html), so every shot was of
 # "Wird geladen ...". The app now falls back to an in-memory store (spec §14.10), and this is the
 # check that keeps that regression from ever being silent again: a harness that cannot prove it
 # measured the app must fail, not report clean.
@@ -235,7 +235,7 @@ chromium "${CHROMIUM_FLAGS[@]}" --virtual-time-budget=6000 \
   >"$OUT/rendered.html" 2>>"$OUT/chromium.log"
 if grep -q 'class="p-6"' "$OUT/rendered.html"; then # the loading paragraph, and nothing else
   echo ">>> the app is still on its loading paragraph — every screenshot above is of that, not"
-  echo ">>> of the app. See scripts/idb-probe.html."
+  echo ">>> of the app. See .scratch/andor-simulator-build/probes/idb-probe.html."
   RUN_FAILED=1
 elif ! grep -q 'data-app-ready="true"' "$OUT/rendered.html"; then
   echo ">>> the app never set data-app-ready — it did not mount. See $OUT/rendered.html."

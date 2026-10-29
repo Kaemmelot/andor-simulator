@@ -13,12 +13,12 @@ import {
 import {
   type Answer,
   type BattleState,
-  type DecisionPoint,
   type Issue,
   type LogEntry,
   type StepResult,
   deriveFightSeed,
   hasBlockingError as computeHasBlockingError,
+  playRound,
   reseed,
   step as engineStep,
   validate,
@@ -45,7 +45,7 @@ import {
 } from '../storage';
 import { type WorkerClient, createWorkerClient } from '../worker/client';
 import { createDefaultBattleState } from './bootstrap';
-import { autoRunStopping, manualStopping, toLogEntry, toStoredAggregate } from './run';
+import { autoRunStopping, manualStopping, toStoredAggregate } from './run';
 import { DEFAULT_SETTINGS, type Settings, hydrateSettings } from './settings';
 
 export type { Settings, Theme } from './settings';
@@ -70,7 +70,6 @@ export interface AppState {
   readonly battleState: BattleState;
   /** Per round-boundary, for step-back; `[]` while the live battle is still at round 0. */
   readonly snapshots: BattleState[];
-  readonly pendingAnswers: LogEntry[];
   readonly decisionLog: LogEntry[];
   readonly winChanceTrace: TracePoint[];
   /** Rewinds and mid-round config edits (spec §10.12, ticket 17), rendered as marginal lines
@@ -126,7 +125,7 @@ export interface AppState {
   /** Advances the round by one decision, human-driven. Throws in `odds`, which never steps.
    *
    *  `at`, given, re-answers a decision already answered earlier in the round currently in
-   *  progress rather than the next pending one — index into `roundAnswers`/`pendingAnswers`
+   *  progress rather than the next pending one — index into `roundAnswers`
    *  (spec §10.3/§10.4's within-round replay: "the round is recomputed, never mutated"). Whatever
    *  was answered after `at` is discarded, not reapplied — `battle.ts`'s own replay always
    *  recomputes purely from round-start plus the answer sequence, so a change partway through
@@ -181,7 +180,6 @@ function makeLiveRecordShape(source: {
   mode: BattleMode;
   battleState: BattleState;
   snapshots: BattleState[];
-  pendingAnswers: LogEntry[];
   decisionLog: LogEntry[];
   winChanceTrace: TracePoint[];
   aggregate: StoredAggregate | null;
@@ -192,7 +190,6 @@ function makeLiveRecordShape(source: {
     mode: source.mode,
     state: source.battleState,
     snapshots: source.snapshots,
-    pendingAnswers: source.pendingAnswers,
     decisionLog: source.decisionLog,
     winChanceTrace: source.winChanceTrace,
     aggregate: source.aggregate,
@@ -207,17 +204,6 @@ function asLiveState(snapshot: BattleState): BattleState {
   return snapshot.roundDieOverrides.length === 0
     ? snapshot
     : { ...snapshot, roundDieOverrides: [] };
-}
-
-/** `state.roundAnswers` already carries this round's replay-worth of answers (spec §5.3): a
- *  hydrated document mid-round has to run them back through the engine once to recover the
- *  `DecisionPoint` the round is actually paused on. A round-boundary document (`roundAnswers ===
- *  []`) is left alone — calling `step` there would *start* the next round, which is a real action,
- *  not a hydration side effect. */
-function resumeDecisionPoint(state: BattleState): DecisionPoint | null {
-  if (state.roundAnswers.length === 0) return null;
-  const result = engineStep(state);
-  return result.kind === 'awaiting' ? result.at : null;
 }
 
 class AppStateImpl implements AppState {
@@ -237,7 +223,6 @@ class AppStateImpl implements AppState {
   // "no battle yet" state (`createAppState` bootstraps one on a first-ever open).
   #battleState = $state.raw<BattleState>(undefined as unknown as BattleState);
   #snapshots = $state.raw<BattleState[]>([]);
-  #pendingAnswers = $state.raw<LogEntry[]>([]);
   #decisionLog = $state.raw<LogEntry[]>([]);
   #winChanceTrace = $state.raw<TracePoint[]>([]);
   #marginalNotes = $state.raw<MarginalNote[]>([]);
@@ -257,7 +242,6 @@ class AppStateImpl implements AppState {
   #updatedNoteHandle: ReturnType<typeof setTimeout> | null = null;
   #unsubscribeStorage: () => void;
 
-  #currentDecisionPoint: DecisionPoint | null = null;
   #outgoingLiveDraft: Omit<HistoryEntry, 'id'> | null = null;
   #debounceHandle: ReturnType<typeof setTimeout> | null = null;
   #autoRunDelayHandle: ReturnType<typeof setTimeout> | null = null;
@@ -308,9 +292,6 @@ class AppStateImpl implements AppState {
   }
   get snapshots(): BattleState[] {
     return this.#snapshots;
-  }
-  get pendingAnswers(): LogEntry[] {
-    return this.#pendingAnswers;
   }
   get decisionLog(): LogEntry[] {
     return this.#decisionLog;
@@ -380,12 +361,10 @@ class AppStateImpl implements AppState {
     this.#mode = record.mode;
     this.#battleState = record.state;
     this.#snapshots = record.snapshots;
-    this.#pendingAnswers = record.pendingAnswers;
     this.#decisionLog = record.decisionLog;
     this.#winChanceTrace = record.winChanceTrace;
     this.#marginalNotes = record.marginalNotes;
     this.#aggregate = record.aggregate;
-    this.#currentDecisionPoint = resumeDecisionPoint(record.state);
     this.#lastAutosaveId = null;
   }
 
@@ -473,7 +452,10 @@ class AppStateImpl implements AppState {
     } else {
       this.#loadRecord(loaded.record);
       this.#supersedeCurrentRun();
-      this.#scheduleDebounce();
+      // Numbers the other tab already brought up to date (or is streaming right now) are not
+      // re-run here: two tabs re-running each other's results would ping-pong forever.
+      if (this.#aggregate?.staleness !== 'current') this.#scheduleDebounce();
+      else this.#clearTimers();
     }
 
     this.#updatedInAnotherTab = true;
@@ -626,40 +608,20 @@ class AppStateImpl implements AppState {
     // plus whichever answer sequence it is handed, so truncating is the entire mechanism; nothing
     // downstream needs to know this call is a correction rather than the next pending decision.
     let baseState = this.#battleState;
-    let pendingDP: DecisionPoint | null;
     if (at !== undefined) {
       if (at < 0 || at >= this.#battleState.roundAnswers.length) {
         throw new Error('state: step() got an `at` out of range for this round');
       }
       baseState = { ...baseState, roundAnswers: baseState.roundAnswers.slice(0, at) };
-      const peeked = engineStep(baseState);
-      // Unreachable given the range check above: a valid index always has a decision behind it,
-      // since `roundAnswers` only ever grows by answering one.
-      if (peeked.kind !== 'awaiting') {
-        throw new Error('state: step() found nothing pending at `at` — this should not happen');
-      }
-      pendingDP = peeked.at;
-    } else {
-      pendingDP = this.#currentDecisionPoint;
-      if (pendingDP === null) {
-        this.#snapshots = [...this.#snapshots, this.#battleState];
-      }
     }
 
     const result = engineStep(baseState, answer);
-    if (pendingDP !== null && answer !== undefined) {
-      const entry = toLogEntry(pendingDP, answer);
-      this.#pendingAnswers =
-        at !== undefined
-          ? [...this.#pendingAnswers.slice(0, at), entry]
-          : [...this.#pendingAnswers, entry];
-    }
+    // Only once the engine has accepted the step, so a step that throws leaves nothing behind.
+    this.#snapshotRoundStart();
 
     this.#battleState = result.state;
-    this.#currentDecisionPoint = result.kind === 'awaiting' ? result.at : null;
     if (result.kind !== 'awaiting') {
       this.#decisionLog = result.state.log;
-      this.#pendingAnswers = [];
       // The commit wipes the round's die overrides, and its snapshot predates them: keep them on
       // the snapshot, or the log's replay of this round (`frozenRoundFrom`) rolls the app's dice
       // instead of the table's. Only the replay reads them there — see `asLiveState`.
@@ -680,19 +642,22 @@ class AppStateImpl implements AppState {
     }
     this.#beforeMutate();
 
-    this.#snapshots = [...this.#snapshots, this.#battleState];
-    let result = engineStep(this.#battleState);
-    while (result.kind === 'awaiting') {
-      const answer = policy(result.at, result.state);
-      result = engineStep(result.state, answer);
-    }
+    const result = playRound(this.#battleState, policy);
 
+    this.#snapshotRoundStart();
     this.#battleState = result.state;
-    this.#currentDecisionPoint = null;
     this.#decisionLog = result.state.log;
-    this.#pendingAnswers = [];
 
     return this.#finishStep(result);
+  }
+
+  /** Records the live state as the snapshot of the round it is about to play, unless that round
+   *  has started already: answers given this round, or a step taken without one (`play` peeks
+   *  the first decision before answering it), which leaves `round` matching the last snapshot. */
+  #snapshotRoundStart(): void {
+    if (this.#battleState.roundAnswers.length > 0) return;
+    if (this.#snapshots.at(-1)?.round === this.#battleState.round) return;
+    this.#snapshots = [...this.#snapshots, this.#battleState];
   }
 
   /** The tail `step()` and `autopilotStep()` share (spec §14.7's second autosave trigger):
@@ -718,8 +683,6 @@ class AppStateImpl implements AppState {
     const reopenedRound = restored.round + 1;
     this.#snapshots = this.#snapshots.slice(0, -1);
     this.#battleState = asLiveState(restored);
-    this.#currentDecisionPoint = null;
-    this.#pendingAnswers = [];
     this.#decisionLog = restored.log;
     this.#marginalNotes = [
       ...this.#marginalNotes,
@@ -767,13 +730,11 @@ class AppStateImpl implements AppState {
     // its past rounds stay.
     if (this.#mode === 'odds') {
       this.#snapshots = [];
-      this.#pendingAnswers = [];
       this.#decisionLog = fight.log;
       this.#winChanceTrace = [];
       this.#marginalNotes = [];
     }
     this.#battleState = fight;
-    this.#currentDecisionPoint = resumeDecisionPoint(fight);
     this.#mode = 'play';
     this.#afterMutation();
   }
@@ -1016,7 +977,6 @@ export async function createAppState(options: AppStateOptions = {}): Promise<App
     mode: 'odds',
     state: makeDefaultState(drawSeed()),
     snapshots: [],
-    pendingAnswers: [],
     decisionLog: [],
     winChanceTrace: [],
     aggregate: null,

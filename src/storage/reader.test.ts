@@ -74,7 +74,6 @@ describe('loadHistoryEntry', () => {
       snapshots: [],
     };
     const { record } = loadHistoryEntry(raw);
-    expect(record.pendingAnswers).toEqual([]);
     expect(record.decisionLog).toEqual([]);
     expect(record.winChanceTrace).toEqual([]);
     expect(record.aggregate).toBeNull();

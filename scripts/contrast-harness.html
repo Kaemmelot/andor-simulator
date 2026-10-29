@@ -121,8 +121,9 @@
       // Buying the worker real time. `--virtual-time-budget` fast-forwards the clock the instant
       // the main thread idles, which is exactly what happens after the app posts to its simulation
       // worker: the budget is spent in a few real milliseconds and the page is captured with a run
-      // that has completed zero fights. Measured (scripts/virtualtime-probe.html): a request that
-      // is *in flight* holds the virtual clock — a 1500 ms sleep on the server advanced the page's
+      // that has completed zero fights. Measured
+      // (.scratch/andor-simulator-build/probes/virtualtime-probe.html): a request that is *in
+      // flight* holds the virtual clock — a 1500 ms sleep on the server advanced the page's
       // clock by 21 ms — so one slow request is real time in the bank for the worker to finish in.
       // Nothing outside a `run=` combo pays for it.
       //
@@ -130,7 +131,8 @@
       // so while the clock is held its *timers* are frozen too, and a fight loop that yielded via
       // `setTimeout(0)` sat out the whole hold no matter how long it was (4 s and 30 s both stopped
       // at 448 fights). The worker yields through a MessagePort now — see sim.worker.ts and
-      // scripts/worker-loop-probe.html, which measures the two against each other.
+      // .scratch/andor-simulator-build/probes/worker-loop-probe.html, which measures the two
+      // against each other.
       //
       // 6000, measured rather than guessed (scripts/rail-probe.sh sweeps it): 2 000 fights need
       // between 2 000 and 2 500 ms, and 4 000 fights still finish inside 4 000 ms — the cost is

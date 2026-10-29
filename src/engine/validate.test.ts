@@ -162,8 +162,9 @@ describe('warnings', () => {
     }
   });
 
-  it('warns when a creature’s willpower row has no field for its die', () => {
-    // No creature with black dice ever reaches the top row (GAME_RULES.md §9).
+  it('blocks a creature whose willpower row has no field for its die', () => {
+    // No creature with black dice ever reaches the top row (GAME_RULES.md §9), so the engine has
+    // no dice count to roll there and every fight would throw.
     const creature = makeCreature({
       strength: 10,
       health: { unit: 'willpower', current: 15 },
@@ -171,7 +172,14 @@ describe('warnings', () => {
     });
     const issues = validate(makeState({ creature }));
     expect(codes(issues)).toContain('creature-willpower-has-no-dice-row');
-    expect(hasBlockingError(issues)).toBe(false);
+    expect(hasBlockingError(issues)).toBe(true);
+  });
+
+  it('blocks a dragon until the engine can fight one (ticket 21)', () => {
+    const creature = makeCreature({ health: { unit: 'lives' }, strength: 30 });
+    const issues = validate(makeState({ creature }));
+    expect(codes(issues)).toContain('dragon-not-supported-yet');
+    expect(hasBlockingError(issues)).toBe(true);
   });
 
   it('warns once per duplicate card in a dragon stack, tolerating it', () => {
@@ -184,7 +192,8 @@ describe('warnings', () => {
     expect(codes(issues).filter((code) => code === 'duplicate-dragon-card')).toHaveLength(1);
     const issue = issues.find((candidate) => candidate.code === 'duplicate-dragon-card');
     expect(issue?.params).toEqual({ cardId: 'card1' });
-    expect(hasBlockingError(issues)).toBe(false);
+    // Only a warning — the dragon itself is what blocks, until ticket 21.
+    expect(issue?.severity).toBe('warning');
   });
 
   it('warns on two +3 herb tokens, and on a third +4', () => {

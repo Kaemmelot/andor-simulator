@@ -46,11 +46,12 @@ export type IssueCode =
   // Errors
   | 'no-participating-hero'
   | 'creature-already-defeated'
+  | 'creature-willpower-has-no-dice-row'
+  | 'dragon-not-supported-yet'
   // Warnings
   | 'hero-strength-out-of-range'
   | 'hero-willpower-out-of-range'
   | 'creature-strength-not-on-display'
-  | 'creature-willpower-has-no-dice-row'
   | 'duplicate-dragon-card'
   | 'too-many-herb-tokens'
   | 'item-has-no-effect-for-this-hero';
@@ -129,18 +130,26 @@ function creatureIssues(creature: CreatureState, round: number): Issue[] {
   }
 
   // No creature with black dice ever reaches the top willpower row, so that field does not exist
-  // on the display (GAME_RULES.md §9). `dice` deliberately throws rather than papering over it,
-  // which makes warning here this module's job.
+  // on the display (GAME_RULES.md §9). `dice` deliberately throws rather than papering over it, so
+  // this is an error: every fight from this state would throw.
   if (creature.health.unit === 'willpower') {
     const band = willpowerBand(creature.health.current + creature.wpModifier);
     if (creature.dice.counts[band] === null) {
       issues.push({
-        severity: 'warning',
+        severity: 'error',
         code: 'creature-willpower-has-no-dice-row',
         params: { value: creature.health.current + creature.wpModifier, die: creature.dice.die },
         target: { kind: 'creature', field: 'health' },
       });
     }
+  } else {
+    // `step` refuses a `'lives'` creature until ticket 21 brings the dragon's cards in.
+    issues.push({
+      severity: 'error',
+      code: 'dragon-not-supported-yet',
+      params: {},
+      target: { kind: 'creature', field: 'health' },
+    });
   }
 
   // Tolerated for the reader's sake, never generated: a stack that has been hand-edited or comes

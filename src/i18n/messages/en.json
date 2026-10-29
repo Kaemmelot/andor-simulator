@@ -66,6 +66,7 @@
   "issue_hero_willpower_out_of_range": "Willpower {value} is outside the printed {min}-{max} range.",
   "issue_creature_strength_not_on_display": "Strength {value} has no field on the creature display.",
   "issue_creature_willpower_has_no_dice_row": "This willpower has no dice row on the display.",
+  "issue_dragon_not_supported_yet": "Dragon fights cannot be simulated yet.",
   "issue_duplicate_dragon_card": "A dragon card appears more than once in the stack.",
   "issue_too_many_herb_tokens": "{count} +{bonus} herbs are assigned, but only {allowed} exist in the game.",
   "issue_item_has_no_effect_for_this_hero": "This item has no effect for this hero.",

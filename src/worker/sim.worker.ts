@@ -9,11 +9,12 @@ import { CANCEL_CHECK_FIGHTS, SCHEMA_VERSION, STREAM_INTERVAL_MS } from '../conf
 import {
   type Answer,
   type BattleState,
+  type DecisionPoint,
   type HeroKind,
   deriveFightSeed,
   effectiveWillpower,
+  playRound,
   reseed,
-  step,
 } from '../engine';
 import { policy } from '../engine/policy';
 import type {
@@ -60,9 +61,9 @@ function takeCancelReason(runId: number): CancelReason | null {
 //     Posting to a port is a task with no timer and no clamp.
 //   - Under `--virtual-time-budget` (the render harness, spec §13.9) a worker shares the page's
 //     virtual clock, and a timer fires only when that clock advances. Measured with
-//     scripts/worker-loop-probe.html: with the harness holding the clock, the timer version
-//     completed 3 yields while this version completed all 200. The rail could not be photographed
-//     with numbers in it at all until this changed.
+//     .scratch/andor-simulator-build/probes/worker-loop-probe.html: with the harness holding the
+//     clock, the timer version completed 3 yields while this version completed all 200. The rail
+//     could not be photographed with numbers in it at all until this changed.
 //
 // The channel is module-level: one port pair for the worker's lifetime, rather than a new one per
 // batch.
@@ -90,18 +91,15 @@ export function simulateOneFight(template: BattleState, index: number, seed: num
   // the decision points as they are answered.
   const leftVoluntarily = new Set<HeroKind>();
 
-  let result = step(state);
-  while (result.kind !== 'done') {
-    if (result.kind === 'ready') {
-      result = step(result.state);
-      continue;
-    }
-    const point = result.at;
-    const answer: Answer = policy(point, result.state);
+  const answerer = (point: DecisionPoint, roundStart: BattleState): Answer => {
+    const answer = policy(point, roundStart);
     if (point.id === 'DP-RETREAT' && answer.value === 'leave') leftVoluntarily.add(point.hero);
     if (point.id === 'DP-OVERTIME' && answer.value === 'withdraw') leftVoluntarily.add(point.hero);
-    result = step(result.state, answer);
-  }
+    return answer;
+  };
+
+  let result = playRound(state, answerer);
+  while (result.kind !== 'done') result = playRound(result.state, answerer);
 
   const finalState = result.state;
   if (finalState.outcome === null) {

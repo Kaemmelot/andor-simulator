@@ -80,7 +80,7 @@ describe('openStorage', () => {
       mode: 'odds',
       state: { ...makeState(), schemaVersion: '0.5.0', obsoleteField: 'from an ancient build' },
       snapshots: [],
-      // `pendingAnswers`, `decisionLog`, `winChanceTrace`, `aggregate` and `run` are simply
+      // `decisionLog`, `winChanceTrace`, `aggregate` and `run` are simply
       // absent, as they would be from a build that predates them.
     };
 
@@ -91,7 +91,6 @@ describe('openStorage', () => {
     const loaded = await storage.history.get(1);
     expect(loaded).toBeDefined();
     expect(loaded!.record.state).not.toHaveProperty('obsoleteField');
-    expect(loaded!.record.pendingAnswers).toEqual([]);
     expect(loaded!.record.aggregate).toBeNull();
     expect(loaded!.warnings.some((w) => w.includes('obsoleteField'))).toBe(true);
     expect(loaded!.record.state.schemaVersion).toBe('0.5.0');

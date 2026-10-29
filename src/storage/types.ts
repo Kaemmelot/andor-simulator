@@ -85,7 +85,6 @@ export interface LiveRecord {
   /** Per round; `[]` for `'odds'`. */
   snapshots: BattleState[];
   /** Answers given so far in the unfinished round. */
-  pendingAnswers: LogEntry[];
   /** `[]` for `'odds'`. */
   decisionLog: LogEntry[];
   /** `[]` for `'odds'` only (spec §8.7). */

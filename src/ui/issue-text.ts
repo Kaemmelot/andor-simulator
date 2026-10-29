@@ -18,6 +18,7 @@ const messageByCode: Record<IssueCode, (issue: Issue) => string> = {
   'creature-strength-not-on-display': (issue) =>
     m.issue_creature_strength_not_on_display({ value: issue.params.value as number }),
   'creature-willpower-has-no-dice-row': () => m.issue_creature_willpower_has_no_dice_row(),
+  'dragon-not-supported-yet': () => m.issue_dragon_not_supported_yet(),
   'duplicate-dragon-card': () => m.issue_duplicate_dragon_card(),
   'too-many-herb-tokens': (issue) =>
     m.issue_too_many_herb_tokens(issue.params as { bonus: number; count: number; allowed: number }),
