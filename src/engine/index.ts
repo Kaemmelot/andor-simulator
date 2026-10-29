@@ -79,3 +79,7 @@ export { diceCountForWillpower } from './dice';
 // imports `validate`, so nothing the engine does can ever wait on a verdict from it (spec §6).
 export { hasBlockingError, validate } from './validate';
 export type { Issue, IssueCode, IssueSeverity, IssueTarget } from './validate';
+
+// The two `play` advisories show the policy's own arithmetic, not a second calculation (§10.9).
+export { project, wizardFlipThreshold } from './policy';
+export type { Projection } from './policy';

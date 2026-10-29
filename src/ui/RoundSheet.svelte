@@ -2,6 +2,8 @@
   import { tick, untrack } from 'svelte';
   import {
     effectiveWillpower,
+    project,
+    wizardFlipThreshold,
     type Answer,
     type BattleState,
     type DecisionPoint,
@@ -13,6 +15,7 @@
   import { heroLabel, m } from '../i18n';
   import type { MarginalNote } from '../state';
   import { HERO_EMOJI, PANEL_EMOJI } from './emoji';
+  import { formatNumber } from './format';
   import NumberField from './NumberField.svelte';
   import OutcomeBlock from './OutcomeBlock.svelte';
   import RoundLog from './RoundLog.svelte';
@@ -62,6 +65,8 @@
     onAdvance,
     onAdvanceToEnd,
     autopilot = false,
+    showWizardFlipHint = false,
+    showProjectedBattleValue = false,
     initialSteps = 0,
     initialHeadExpanded = false,
   }: {
@@ -90,6 +95,9 @@
     onAdvanceToEnd: () => StepResult;
     /** The sheet in `autopilot`: the same rows, every affordance inert, answered by the policy. */
     autopilot?: boolean;
+    /** The two opt-in advisories (spec §10.9); both read the policy's own arithmetic. */
+    showWizardFlipHint?: boolean;
+    showProjectedBattleValue?: boolean;
     /** `null` once nothing is promotable — before any battle has ended, or after anything else
      *  has mutated the session (spec §10.13, §14.7). */
     finishedFightAutosaveId: number | null;
@@ -203,6 +211,12 @@
   // The round's own ally bonus, not today's allies: an ally added mid-fight never reaches back.
   const committedHeroes = $derived(committedHeroesValue(rows, progress?.allyBonus ?? 0));
   const committedCreature = $derived(creatureRowValue(progress));
+  // Not while frozen: a closed round has nothing left to project, and the committed line says it.
+  const projection = $derived(
+    showProjectedBattleValue && frozen === null && progress !== null
+      ? project(progress.heroes, progress.allyBonus, battleState.creature)
+      : null,
+  );
   const roundNumber = $derived(frozen?.round ?? battleState.round + 1);
   const participatingCount = $derived(roundHeroes.filter((h) => h.participating).length);
 
@@ -835,6 +849,13 @@
               })),
               { value: { decision: 'decline' }, label: m.round_sheet_wizard_flip_decline() },
             ])}
+            {#if showWizardFlipHint}
+              <span class="nums text-(--color-ink-soft)">
+                {m.round_sheet_wizard_flip_hint({
+                  value: formatNumber(wizardFlipThreshold(flip).threshold),
+                })}
+              </span>
+            {/if}
           </div>
         {/if}
       {/each}
@@ -860,6 +881,14 @@
         value: committedCreature === null ? '—' : String(committedCreature),
       })}
     </p>
+    {#if projection !== null}
+      <p class="nums text-xs text-(--color-ink-soft)">
+        {m.round_sheet_foot_projected({
+          group: formatNumber(projection.groupValue),
+          creature: formatNumber(projection.creatureValue),
+        })}
+      </p>
+    {/if}
 
     <div class="flex gap-2">
       {#if frozen !== null}

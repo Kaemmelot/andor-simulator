@@ -19,6 +19,7 @@ import {
   expectedFinalDieValue,
   futureFlipGain,
   policy,
+  wizardFlipThreshold,
   project,
   projectedRollShape,
   wholeRollFlipGain,
@@ -120,8 +121,9 @@ function progressHero(
 
 describe('the layering', () => {
   it('is never imported by the engine itself — policy is layered on top of it', () => {
+    // `index.ts` is the barrel, not engine logic: it re-exports `project` for the advisories (§10.9).
     const sources = import.meta.glob(
-      ['./battle.ts', './dice.ts', './expectations.ts', './domain.ts', './rng.ts', './index.ts'],
+      ['./battle.ts', './dice.ts', './expectations.ts', './domain.ts', './rng.ts'],
       { query: '?raw', import: 'default', eager: true },
     ) as Record<string, string>;
     for (const source of Object.values(sources)) {
@@ -308,6 +310,15 @@ describe('DP-WIZARD-FLIP', () => {
     if (answer.rationale.kind !== 'DP-WIZARD-FLIP') throw new Error('wrong rationale');
     expect(answer.rationale.bestGainStillExpected).toBeGreaterThan(1);
     expect(answer.rationale.bestGainLocation).toBe('warrior');
+  });
+
+  it('exposes the threshold the decision itself used', () => {
+    const later = progressHero('warrior', { helmActive: true, currentWillpower: 5 });
+    const point = wizardFlipPoint('dwarf', [3], [later]);
+    if (point.id !== 'DP-WIZARD-FLIP') throw new Error('wrong point');
+    const answer = policy(point, state);
+    if (answer.rationale.kind !== 'DP-WIZARD-FLIP') throw new Error('wrong rationale');
+    expect(wizardFlipThreshold(point).threshold).toBe(answer.rationale.bestGainStillExpected);
   });
 
   it('never spends the flip on a hand it cannot improve', () => {

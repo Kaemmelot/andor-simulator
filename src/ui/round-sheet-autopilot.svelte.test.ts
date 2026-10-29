@@ -29,7 +29,11 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-function mountSheet(props: { autopilot: boolean; dieTrainWaits?: boolean }) {
+function mountSheet(props: {
+  autopilot: boolean;
+  dieTrainWaits?: boolean;
+  showProjectedBattleValue?: boolean;
+}) {
   const base = createDefaultBattleState(1);
   const state = $state<{ autopilot: boolean; battle: BattleState }>({
     autopilot: props.autopilot,
@@ -51,6 +55,7 @@ function mountSheet(props: { autopilot: boolean; dieTrainWaits?: boolean }) {
         get battleState() {
           return state.battle;
         },
+        showProjectedBattleValue: props.showProjectedBattleValue ?? false,
         snapshots: [],
         marginalNotes: [],
         finishedFightAutosaveId: null,
@@ -105,5 +110,28 @@ describe('RoundSheet in autopilot (spec §10.11, ticket 18)', () => {
     flushSync();
     await tick();
     expect(document.body.querySelector('[role="radiogroup"]')).toBeNull();
+  });
+});
+
+describe('the projected-battle-value advisory (spec §10.8, ticket 20)', () => {
+  const foot = () => document.body.textContent ?? '';
+  const stepOnce = async () => {
+    buttons()
+      .find((b) => b.textContent?.trim() === 'Next')!
+      .click();
+    await tick();
+  };
+
+  it('adds an "expected" line under the committed foot only when switched on', async () => {
+    mountSheet({ autopilot: false, showProjectedBattleValue: true });
+    await stepOnce();
+    expect(foot()).toMatch(/heroes \d+\s+·\s+creature/);
+    expect(foot()).toMatch(/expected to reach [\d.]+ · creature expected [\d.]+/);
+  });
+
+  it('shows no projected line by default', async () => {
+    mountSheet({ autopilot: false });
+    await stepOnce();
+    expect(foot()).not.toMatch(/expected to reach/);
   });
 });

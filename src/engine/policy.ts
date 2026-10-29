@@ -434,10 +434,14 @@ function archerStop(point: Point<'DP-ARCHER-STOP'>): Answer {
  * §7.2: the gain is measured on the owner's **final die value**, and the threshold spans every
  * remaining flip opportunity this round — the rest of this hero's dice first, then each later
  * hero's whole roll. Both halves are exact enumerations.
+ *
+ * `wizardFlipThreshold` is exported because the wizard-flip advisory shows the policy's own
+ * threshold (spec §10.9).
  */
-function wizardFlip(point: Point<'DP-WIZARD-FLIP'>): Answer {
-  const best = bestFlipGain(point.die, point.keptDice, point.diceRemaining, point.helmActive);
-
+export function wizardFlipThreshold(point: Point<'DP-WIZARD-FLIP'>): {
+  threshold: number;
+  location: string;
+} {
   let threshold = futureFlipGain(point.die, point.keptDice, point.diceRemaining, point.helmActive);
   let location: string = threshold > 0 ? point.ownerHero : 'none';
 
@@ -450,6 +454,12 @@ function wizardFlip(point: Point<'DP-WIZARD-FLIP'>): Answer {
       location = later.hero;
     }
   }
+  return { threshold, location };
+}
+
+function wizardFlip(point: Point<'DP-WIZARD-FLIP'>): Answer {
+  const best = bestFlipGain(point.die, point.keptDice, point.diceRemaining, point.helmActive);
+  const { threshold, location } = wizardFlipThreshold(point);
 
   const rationale: Rationale = {
     kind: 'DP-WIZARD-FLIP',
