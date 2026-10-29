@@ -609,6 +609,39 @@ describe('stepping (spec §5.4, §14.7)', () => {
     expect(appState.snapshots).toContain(before);
   });
 
+  it('an autopilot run carries this round’s answers; stepping through rounds fires one run', async () => {
+    vi.useFakeTimers();
+    try {
+      const { appState, worker } = await setup();
+      appState.editBattleState((state) => ({
+        ...state,
+        creature: { ...state.creature, health: { unit: 'willpower', current: 999 } },
+      }));
+      appState.setMode('play');
+      appState.step();
+      appState.step({
+        id: 'DP-RETREAT',
+        value: 'stay',
+        answerer: 'human',
+        rationale: { kind: 'human' },
+      });
+      const answered = appState.battleState.roundAnswers;
+      expect(answered.length).toBeGreaterThan(0);
+      appState.setMode('autopilot');
+      await vi.advanceTimersByTimeAsync(DEFAULT_DEBOUNCE_MS + 10);
+      expect(worker.runs.at(-1)?.state.roundAnswers).toEqual(answered);
+
+      const before = worker.runs.length;
+      appState.autopilotStep();
+      appState.autopilotStep();
+      appState.autopilotStep();
+      await vi.advanceTimersByTimeAsync(DEFAULT_DEBOUNCE_MS + 10);
+      expect(worker.runs).toHaveLength(before + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('autopilotToEnd plays rounds until the battle has an outcome', async () => {
     const { appState } = await setup();
     appState.setMode('autopilot');

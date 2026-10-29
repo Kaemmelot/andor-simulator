@@ -132,7 +132,7 @@
 
   function onModeChange(mode: BattleMode): void {
     appState?.setMode(mode);
-    if (mode === 'odds') showRoundSheet = false;
+    if (mode === 'odds') showRoundSheet = false; // `odds` has no round sheet
   }
 
   // -------------------------------------------------------------------------
@@ -244,6 +244,8 @@
 {:else}
   {@const state = appState}
   {@const editable = editableState}
+  {@const hasRoundSheet = state.mode !== 'odds'}
+  {@const showingRoundSheet = hasRoundSheet && showRoundSheet}
   <!-- The two side columns are sized in `rem`, never in `px`: `html { font-size }` *is* the
        text-size setting (spec §13.8), so a `280px` rail keeps its width while everything inside it
        grows, and at 21/24 px every label in the rail wrapped. In `rem` the three columns scale
@@ -292,7 +294,7 @@
         </p>
       {/if}
 
-      {#if state.mode !== 'odds'}
+      {#if hasRoundSheet}
         <!-- The two-way switch (spec §10.2's own ASCII, ticket 15): exclusive views, the pending
              prompt never mirrored into it. -->
         <div role="tablist" aria-label={m.round_sheet_view_next_step()} class="flex gap-2">
@@ -319,7 +321,7 @@
         </div>
       {/if}
 
-      {#if state.mode !== 'odds' && showRoundSheet}
+      {#if showingRoundSheet}
         <RoundSheet
           autopilot={state.mode === 'autopilot'}
           onAdvance={() => state.autopilotStep()}
@@ -351,7 +353,7 @@
         />
       {/if}
 
-      {#if !(state.mode !== 'odds' && showRoundSheet) && openPanel !== null && editable !== null}
+      {#if !showingRoundSheet && openPanel !== null && editable !== null}
         <div class="panel p-4">
           {#if openPanel.startsWith('hero:')}
             {@const kind = openPanel.slice(5) as HeroKind}

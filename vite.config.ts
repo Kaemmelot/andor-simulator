@@ -42,6 +42,8 @@ export default defineConfig(({ command }) => ({
       },
       {
         extends: true,
+        // Svelte resolves its server build under Node; component tests need the client one.
+        resolve: { conditions: ['browser'] },
         test: {
           name: 'app',
           environment: 'jsdom',

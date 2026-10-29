@@ -177,7 +177,7 @@
   const currentDecision = $derived(frozen === null ? peekCurrentDecision(battleState) : null);
   /** A frozen round is a record, not a form: its affordances are spent and its edits belong to the
    *  round now starting. Re-opening an applied round is step-back's job (spec §10.10, ticket 17). */
-  const readOnly = $derived(frozen !== null || autopilot);
+  const inert = $derived(frozen !== null || autopilot);
   /** `answeredDecisions[i]` is the decision `roundAnswers[i]` answered — one replay per change,
    *  shared by every row affordance and the live memory. */
   const answeredDecisions = $derived(frozen === null ? roundDecisions(battleState) : []);
@@ -320,7 +320,7 @@
    *  tapping it is itself the decision to reopen it, regardless of whether the per-battle toggle
    *  is waiting (§10.3's "editable until Apply" applies whether or not the train blocks). */
   function startTrainAt(hero: HeroKind, cursor: number): void {
-    if (readOnly) return;
+    if (inert) return;
     revealHero = hero;
     revealCursor = cursor;
     void tick().then(() => {
@@ -366,7 +366,7 @@
    *  to before that row's die landed (`rewindIndexForRow`), which discards what came after it
    *  exactly as any other within-round reanswer does (spec §10.3). */
   function selectRow(hero: HeroKind): void {
-    if (readOnly || revealHero !== null) return;
+    if (inert || revealHero !== null) return;
     const row = rows.find((r) => r.hero === hero);
     if (row === undefined || row.state === 'current') return;
     if (row.state === 'done') {
@@ -396,7 +396,7 @@
     // A row affordance stays inert mid-reveal (spec §10.7): the reveal is itself a blocking
     // moment, and answering another decision out from under it would leave `revealHero` pointing
     // at a row the round has since moved past.
-    if (readOnly || revealHero !== null) return;
+    if (inert || revealHero !== null) return;
     const pending = currentDecision !== null && matches(currentDecision);
     const at = pending ? undefined : lastIndexMatching(answeredDecisions, matches);
     if (at === null) return;
@@ -408,7 +408,7 @@
    *  affordance to read its own options/state off (e.g. the brew's doubled value, the herb's
    *  available tokens). `null` if the round has not reached it yet this round. */
   function findRowDecision(matches: (point: DecisionPoint) => boolean): DecisionPoint | null {
-    if (readOnly) return null;
+    if (inert) return null;
     if (currentDecision !== null && matches(currentDecision)) return currentDecision;
     const index = lastIndexMatching(answeredDecisions, matches);
     return index === null ? null : answeredDecisions[index]!;
@@ -454,6 +454,13 @@
     latestProgress = null;
     lastSeenRound = battleState.round;
   }
+
+  // A die-train reveal opened in `play` must not outlive a switch to `autopilot`: its chips edit dice.
+  $effect(() => {
+    if (!autopilot) return;
+    revealHero = null;
+    revealCursor = 0;
+  });
 
   let steppedOnMount = false;
   $effect(() => {
@@ -516,7 +523,7 @@
             value={roundNumber}
             min={1}
             max={999}
-            disabled={readOnly}
+            disabled={inert}
             label={m.round_sheet_round_label()}
             onchange={(value) => onEditBattleState((s) => ({ ...s, round: value - 1 }))}
           />
@@ -667,7 +674,7 @@
             <button
               type="button"
               class="text-left"
-              disabled={readOnly}
+              disabled={inert}
               aria-label={m.round_sheet_row_select({ hero: heroLabel(row.hero) })}
               bind:this={rowHeadings[row.hero]}
               onclick={() => selectRow(row.hero)}
@@ -683,7 +690,7 @@
             {rowStateLabel(row)}
           </span>
         </div>
-        {#if !autopilot && row.state === 'current' && cd?.id === 'DP-ARCHER-STOP' && cd.hero === row.hero}
+        {#if !inert && row.state === 'current' && cd?.id === 'DP-ARCHER-STOP' && cd.hero === row.hero}
           {@const archerDrawIndex = cd.roundProgress.drawIndex - 1}
           {@const archerOverride = battleState.roundDieOverrides[archerDrawIndex] ?? null}
           <div class="flex flex-wrap items-center gap-2 py-2 pl-4 text-sm">
@@ -750,7 +757,7 @@
                 <button
                   type="button"
                   class="selector-tab"
-                  disabled={readOnly}
+                  disabled={inert}
                   aria-label={m.round_sheet_die_train_edit_label({
                     hero: heroLabel(row.hero),
                     index: i + 1,
