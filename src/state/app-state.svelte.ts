@@ -34,6 +34,7 @@ import {
   type AndorStorage,
   type BattleMode,
   type HistoryEntry,
+  type HistorySummary,
   type LiveRecord,
   type MarginalNote,
   type RunRecord,
@@ -115,6 +116,10 @@ class AppStateImpl {
   #settings = $state.raw<Settings>(DEFAULT_SETTINGS);
   #viewingEntryId = $state.raw<number | null>(null);
   #viewingEntry = $state.raw<HistoryEntry | null>(null);
+  #viewingWarnings = $state.raw<string[]>([]);
+  #viewingReadOnly = $state(false);
+  #historyEntries = $state.raw<HistorySummary[]>([]);
+  #historyRefreshSeq = 0;
   #run = $state.raw<RunStatus>(EMPTY_RUN);
   #workerAvailable = $state(true);
   #lastError = $state.raw<WorkerError | null>(null);
@@ -164,6 +169,7 @@ class AppStateImpl {
     const unsubscribeSaveFailed = this.#storage.live.onSaveFailed(() => {
       this.#saveFailed = true;
     });
+    void this.refreshHistory();
     this.#unsubscribeStorage = () => {
       unsubscribeRemote();
       unsubscribeSaveFailed();
@@ -219,6 +225,19 @@ class AppStateImpl {
   get viewingEntry(): HistoryEntry | null {
     return this.#viewingEntry;
   }
+  /** What the lenient reader dropped or defaulted loading the previewed entry (spec §14.8) —
+   *  in memory only, never persisted. */
+  get viewingWarnings(): string[] {
+    return this.#viewingWarnings;
+  }
+  /** The previewed entry was saved by a higher-major build (spec §5.9). */
+  get viewingReadOnly(): boolean {
+    return this.#viewingReadOnly;
+  }
+  /** Every saved entry, newest first (spec §13.7); the live state is prepended by the UI. */
+  get historyEntries(): HistorySummary[] {
+    return this.#historyEntries;
+  }
   get run(): RunStatus {
     return this.#run;
   }
@@ -231,7 +250,7 @@ class AppStateImpl {
   /** A higher-major-`schemaVersion` live record was loaded read-only (spec §5.9, §14.8) — every
    *  mutating method is still callable, but nothing about that is safe; callers should gate on it. */
   get readOnly(): boolean {
-    return this.#readOnly;
+    return this.#readOnly || this.#viewingReadOnly;
   }
 
   /** `false` when IndexedDB could not be opened and the session is running on an in-memory store
@@ -299,16 +318,27 @@ class AppStateImpl {
    *  outgoing live state is autosaved and the preview is adopted as live *before* the caller's own
    *  change is applied — adoption is otherwise a non-event (spec §14.2). */
   #beforeMutate(): void {
-    if (this.#viewingEntryId === null) return;
+    // A higher-major entry is never adopted: writing it back would drop what this build cannot
+    // represent (spec §5.9). Edits stay in the preview, which never persists.
+    if (this.#viewingEntryId === null || this.#viewingReadOnly) return;
     const draft = this.#outgoingLiveDraft;
     this.#outgoingLiveDraft = null;
+    this.#clearViewing();
+    if (draft !== null) {
+      this.#storage.history
+        .save(draft)
+        .then(() => this.refreshHistory())
+        .catch(() => {
+          this.#saveFailed = true;
+        });
+    }
+  }
+
+  #clearViewing(): void {
     this.#viewingEntryId = null;
     this.#viewingEntry = null;
-    if (draft !== null) {
-      this.#storage.history.save(draft).catch(() => {
-        this.#saveFailed = true;
-      });
-    }
+    this.#viewingWarnings = [];
+    this.#viewingReadOnly = false;
   }
 
   /** Opens a history entry as a preview; the live state is untouched until the first edit or step
@@ -327,6 +357,8 @@ class AppStateImpl {
     }
     this.#viewingEntryId = id;
     this.#viewingEntry = loaded.record;
+    this.#viewingWarnings = loaded.warnings;
+    this.#viewingReadOnly = loaded.readOnly;
     this.#loadRecord(loaded.record);
 
     this.#supersedeCurrentRun();
@@ -339,8 +371,7 @@ class AppStateImpl {
     if (this.#viewingEntryId === null) return;
     const draft = this.#outgoingLiveDraft;
     this.#outgoingLiveDraft = null;
-    this.#viewingEntryId = null;
-    this.#viewingEntry = null;
+    this.#clearViewing();
     if (draft !== null) this.#loadRecord(draft);
     this.#supersedeCurrentRun();
     this.#scheduleDebounce();
@@ -643,11 +674,15 @@ class AppStateImpl {
   }
 
   #autosaveOnBattleEnd(): void {
+    // The preview of a higher-major entry is a lenient, degraded copy; saving it would plant that
+    // copy in history as if it were a fight (spec §5.9).
+    if (this.#viewingReadOnly) return;
     const draft = this.#buildHistoryDraft('auto', null);
     this.#storage.history
       .save(draft)
       .then((id) => {
         this.#lastAutosaveId = id;
+        return this.refreshHistory();
       })
       .catch(() => {
         this.#saveFailed = true;
@@ -668,7 +703,56 @@ class AppStateImpl {
       return false;
     }
     this.#lastAutosaveId = null;
+    void this.refreshHistory();
     return true;
+  }
+
+  async refreshHistory(): Promise<void> {
+    // Only the newest request may land: an older, slower read must not overwrite a newer list.
+    const seq = ++this.#historyRefreshSeq;
+    try {
+      const summaries = await this.#storage.history.summaries();
+      if (seq === this.#historyRefreshSeq) this.#historyEntries = summaries;
+    } catch {
+      // A list that cannot be read leaves the last one on screen; nothing is lost.
+    }
+  }
+
+  /** Renaming an autosave is the "keep this" gesture (spec §14.7); a blank name is ignored rather
+   *  than silently un-keeping an entry. */
+  renameHistoryEntry(id: number, name: string): Promise<void> {
+    const trimmed = name.trim();
+    if (trimmed === '') return Promise.resolve();
+    return this.#editHistory(async () => {
+      await this.#storage.history.rename(id, trimmed);
+      if (this.#viewingEntry?.id === id)
+        this.#viewingEntry = { ...this.#viewingEntry, name: trimmed };
+    });
+  }
+  deleteHistoryEntry(id: number): Promise<void> {
+    return this.#editHistory(() => this.#storage.history.remove(id));
+  }
+  /** Every `auto` and unnamed entry; named autosaves stay (spec §14.7). */
+  removeAutosaves(): Promise<void> {
+    return this.#editHistory(() => this.#storage.history.removeAutosaves());
+  }
+  /** Everything except the live state. */
+  clearHistory(): Promise<void> {
+    return this.#editHistory(() => this.#storage.history.clearAll());
+  }
+
+  async #editHistory(edit: () => Promise<void>): Promise<void> {
+    try {
+      await edit();
+    } catch {
+      this.#saveFailed = true;
+    }
+    await this.refreshHistory();
+    // The entry on screen is gone from history: leave the preview rather than show a banner for
+    // something that no longer exists (adopting it later would silently re-save it).
+    const viewing = this.#viewingEntryId;
+    if (viewing !== null && !this.#historyEntries.some((e) => e.id === viewing))
+      this.returnToLive();
   }
 
   /** Opens fight `fightIndex` of the last run in `play` (spec §8.4): exactly the fight the worker

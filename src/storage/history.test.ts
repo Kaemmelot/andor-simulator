@@ -5,6 +5,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AUTOSAVE_KEEP } from '../config';
 import { makeHistoryEntry } from './__fixtures__/state';
+import type { HistoryEntry } from './types';
 import { STORE_HISTORY, openDatabase } from './db';
 import {
   HistorySaveError,
@@ -12,6 +13,7 @@ import {
   deleteHistoryEntry,
   getHistoryEntry,
   listHistoryEntries,
+  listHistorySummaries,
   removeAutosaves,
   renameHistoryEntry,
   saveHistoryEntry,
@@ -176,5 +178,24 @@ describe('history', () => {
 
       expect(await getHistoryEntry(db, toKeep)).toBeDefined();
     });
+  });
+
+  it('summaries are newest first and carry the win chance, or null without numbers', async () => {
+    await saveHistoryEntry(db, makeHistoryEntry({ name: 'bare', savedAt: 1 }));
+    await saveHistoryEntry(
+      db,
+      makeHistoryEntry({
+        name: 'with numbers',
+        savedAt: 2,
+        aggregate: {
+          fightsRun: 4,
+          outcomeCounts: { 'creature-defeated': 1 },
+        } as unknown as HistoryEntry['aggregate'],
+      }),
+    );
+    const rows = await listHistorySummaries(db);
+    expect(rows.map((r) => r.name)).toEqual(['with numbers', 'bare']);
+    expect(rows[1]!.winChance).toBeNull();
+    expect(rows[0]!.winChance).toBe(0.25);
   });
 });

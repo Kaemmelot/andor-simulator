@@ -1,6 +1,6 @@
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity';
-  import { DEFAULT_TEXT_SIZE_PX, TEXT_SIZE_LADDER } from './config';
+  import { APP_VERSION, DEFAULT_TEXT_SIZE_PX, TEXT_SIZE_LADDER } from './config';
   import type { CreatureState, HeroKind, HeroState, PolicySettings, SetupInputs } from './engine';
   import { reseed } from './engine';
   import { m } from './i18n';
@@ -15,6 +15,8 @@
   import GroupPanel from './ui/GroupPanel.svelte';
   import HeroPanel from './ui/HeroPanel.svelte';
   import HeroRoster from './ui/HeroRoster.svelte';
+  import HistoryList from './ui/HistoryList.svelte';
+  import HistoryNotices from './ui/HistoryNotices.svelte';
   import { reorderHeroesByKind } from './ui/hero-order';
   import { applyHarnessParams, markHarnessReadiness, readHarnessParams } from './ui/harness';
   import RoundSheet from './ui/RoundSheet.svelte';
@@ -51,6 +53,9 @@
   // sheet to switch to in `odds`, so leaving for it drops straight back to `Game values` rather
   // than stranding the switch on a view with nothing to show.
   let showRoundSheet = $state(false);
+
+  // Below 1000 px the history column is a full-screen sheet; this is whether it is up (spec §13.7).
+  let historyOpen = $state(false);
 
   $effect(() => {
     let cancelled = false;
@@ -310,6 +315,27 @@
         </p>
       {/if}
 
+      <button
+        type="button"
+        class="selector-tab self-start lg:hidden"
+        onclick={() => (historyOpen = true)}
+      >
+        {m.history_open()}
+      </button>
+
+      <HistoryNotices
+        viewingName={state.viewingEntry === null
+          ? null
+          : (state.viewingEntry.name ?? new Date(state.viewingEntry.savedAt).toLocaleString())}
+        viewingVersion={state.viewingEntry?.appVersion ?? ''}
+        readOnly={state.viewingReadOnly}
+        warnings={state.viewingWarnings}
+        statsVersion={state.aggregate?.appVersion ?? null}
+        appVersion={APP_VERSION}
+        onReturnToLive={() => state.returnToLive()}
+        onRerun={() => state.runManual()}
+      />
+
       {#if hasRoundSheet}
         <!-- The two-way switch (spec §10.2's own ASCII, ticket 15): exclusive views, the pending
              prompt never mirrored into it. -->
@@ -418,11 +444,38 @@
       {/if}
     </section>
 
-    <!-- "History is its own scroll container ... It never rides the page" (spec §13.7). -->
+    <!-- "History is its own scroll container ... It never rides the page" (spec §13.7): a sticky
+         column from 1000 px, a full-screen sheet below it — one element, so one filter state. -->
     <aside
-      class="panel sticky top-4 hidden max-h-[calc(100dvh-2rem)] flex-col gap-2 overflow-y-auto p-4 lg:flex"
+      class="panel fixed inset-0 z-40 flex-col gap-2 overflow-y-auto p-4 lg:sticky lg:inset-auto lg:top-4 lg:z-auto lg:flex lg:max-h-[calc(100dvh-2rem)]"
+      class:flex={historyOpen}
+      class:hidden={!historyOpen}
     >
-      <h2 class="text-lg">{m.history_heading()}</h2>
+      <div class="flex items-center justify-between">
+        <h2 class="text-lg">{m.history_heading()}</h2>
+        <button type="button" class="selector-tab lg:hidden" onclick={() => (historyOpen = false)}>
+          {m.history_close()}
+        </button>
+      </div>
+      <!-- Keyed on the sheet: opening it remounts the list, so the mode filter resets to "all". -->
+      {#key historyOpen}
+        <HistoryList
+          entries={state.historyEntries}
+          viewingId={state.viewingEntry?.id ?? null}
+          onSelect={(id) => {
+            void state.openHistoryEntry(id);
+            historyOpen = false;
+          }}
+          onReturnToLive={() => {
+            state.returnToLive();
+            historyOpen = false;
+          }}
+          onRename={(id, name) => void state.renameHistoryEntry(id, name)}
+          onDelete={(id) => void state.deleteHistoryEntry(id)}
+          onRemoveAutosaves={() => void state.removeAutosaves()}
+          onClearAll={() => void state.clearHistory()}
+        />
+      {/key}
     </aside>
   </main>
 {/if}

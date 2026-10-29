@@ -14,6 +14,7 @@
 // Every method resolves; nothing rejects. It is not a mock — it ships, and `createAppState` falls
 // back to it (spec §14.9's settings included, which is why a settings map is here at all).
 
+import { summarizeHistoryEntry } from './history';
 import type { AndorStorage } from './index';
 import type { HistoryEntry, LiveRecord, SettingKey } from './types';
 
@@ -52,6 +53,10 @@ export function createMemoryStorage(): AndorStorage {
             .filter((entry) => filter?.mode === undefined || entry.mode === filter.mode)
             .sort((a, b) => b.id - a.id)
             .map((record) => ({ record, warnings: [], readOnly: false })),
+        ),
+      summaries: () =>
+        Promise.resolve(
+          [...history.values()].sort((a, b) => b.id - a.id).map(summarizeHistoryEntry),
         ),
       get: (id) => {
         const record = history.get(id);

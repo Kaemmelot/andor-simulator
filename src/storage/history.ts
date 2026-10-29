@@ -5,7 +5,7 @@ import { INDEX_MODE_SAVED_AT, INDEX_ORIGIN_SAVED_AT, INDEX_SAVED_AT, STORE_HISTO
 import { requestToPromise, transactionDone } from './idb';
 import { type StorageWarning, checkStorageEstimate } from './quota';
 import { type LoadedRecord, loadHistoryEntry } from './reader';
-import type { BattleMode, HistoryEntry } from './types';
+import type { BattleMode, HistoryEntry, HistorySummary } from './types';
 
 /** Thrown by `saveHistoryEntry` on a failed write, carrying the storage estimate taken at that
  *  moment (spec §14.7: "`estimate()` ... on any failed save") — `null` when the estimate API is
@@ -106,6 +106,48 @@ export async function listHistoryEntries(
   });
   await transactionDone(tx);
   return entries;
+}
+
+/** Reads only the list-view fields off a raw row, defensively like the reader does. */
+export function summarizeHistoryEntry(raw: unknown): HistorySummary {
+  const r = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
+  const a = (typeof r.aggregate === 'object' ? r.aggregate : null) as {
+    fightsRun?: unknown;
+    outcomeCounts?: Record<string, unknown>;
+  } | null;
+  const wins = a?.outcomeCounts?.['creature-defeated'];
+  return {
+    id: typeof r.id === 'number' ? r.id : 0,
+    savedAt: typeof r.savedAt === 'number' ? r.savedAt : 0,
+    name: typeof r.name === 'string' ? r.name : null,
+    origin: r.origin === 'manual' ? 'manual' : 'auto',
+    mode: r.mode === 'autopilot' || r.mode === 'play' ? r.mode : 'odds',
+    winChance:
+      typeof wins === 'number' && typeof a?.fightsRun === 'number' && a.fightsRun > 0
+        ? wins / a.fightsRun
+        : null,
+  };
+}
+
+/** Newest first, summaries only — what the list refreshes from after every history action. */
+export async function listHistorySummaries(db: IDBDatabase): Promise<HistorySummary[]> {
+  const tx = db.transaction(STORE_HISTORY, 'readonly');
+  const summaries: HistorySummary[] = [];
+  await new Promise<void>((resolve, reject) => {
+    const request = tx.objectStore(STORE_HISTORY).index(INDEX_SAVED_AT).openCursor(null, 'prev');
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (cursor === null) {
+        resolve();
+        return;
+      }
+      summaries.push(summarizeHistoryEntry(cursor.value));
+      cursor.continue();
+    };
+    request.onerror = () => reject(request.error ?? new Error('storage: history list failed'));
+  });
+  await transactionDone(tx);
+  return summaries;
 }
 
 export async function getHistoryEntry(

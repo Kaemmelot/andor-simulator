@@ -10,6 +10,7 @@ import {
   deleteHistoryEntry,
   getHistoryEntry,
   listHistoryEntries,
+  listHistorySummaries,
   removeAutosaves,
   renameHistoryEntry,
   saveHistoryEntry,
@@ -23,6 +24,7 @@ import type { BattleMode, HistoryEntry, SettingKey } from './types';
 export type {
   BattleMode,
   HistoryEntry,
+  HistorySummary,
   LiveRecord,
   MarginalNote,
   RunRecord,
@@ -63,6 +65,8 @@ export interface AndorStorage {
      *  `HistorySaveError` (carrying the storage estimate) on failure. */
     save(entry: Omit<HistoryEntry, 'id'>): Promise<number>;
     list(filter?: { mode?: BattleMode }): ReturnType<typeof listHistoryEntries>;
+    /** Newest first, list-view fields only. */
+    summaries(): ReturnType<typeof listHistorySummaries>;
     get(id: number): ReturnType<typeof getHistoryEntry>;
     /** Naming an autosave promotes it out of the counted ring (spec §14.7). */
     rename(id: number, name: string | null): Promise<void>;
@@ -112,6 +116,7 @@ export async function openStorage(options: OpenStorageOptions = {}): Promise<And
     history: {
       save: (entry) => saveHistoryEntry(db, entry),
       list: (filter) => listHistoryEntries(db, filter),
+      summaries: () => listHistorySummaries(db),
       get: (id) => getHistoryEntry(db, id),
       rename: (id, name) => renameHistoryEntry(db, id, name),
       remove: (id) => deleteHistoryEntry(db, id),

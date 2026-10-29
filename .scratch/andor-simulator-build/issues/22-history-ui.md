@@ -1,6 +1,6 @@
 # 22: The history UI
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 10, 13
 
 **What to build:** the list of saved fights, and the gesture that makes opening one safe. The live

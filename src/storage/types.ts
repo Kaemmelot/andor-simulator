@@ -111,6 +111,18 @@ export interface HistoryEntry extends LiveRecord {
   run: RunRecord | null;
 }
 
+/** What the history list needs of an entry (spec §14.4) — read without the lenient reader pass
+ *  over every snapshot, and without keeping states and traces in memory per row. */
+export interface HistorySummary {
+  id: number;
+  savedAt: number;
+  name: string | null;
+  origin: 'manual' | 'auto';
+  mode: BattleMode;
+  /** Wins over fights run; `null` when the entry has no numbers. */
+  winChance: number | null;
+}
+
 /** Preferences that outlive a battle (spec §14.9) — mode and policy defaults live on the battle
  *  state itself and are never duplicated here. */
 export type SettingKey =

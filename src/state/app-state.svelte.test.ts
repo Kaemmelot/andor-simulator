@@ -28,6 +28,7 @@ function makeFakeStorage() {
   const settings = new Map<SettingKey, unknown>();
   let nextId = 1;
   let liveReadOnly = false;
+  const viewFlags = { readOnly: false, warnings: [] as string[] };
   let failHistorySaves = false;
   const remoteListeners = new Set<() => void>();
   const saveFailedListeners = new Set<(warning: null) => void>();
@@ -64,9 +65,21 @@ function makeFakeStorage() {
       async list() {
         return history.map((record) => ({ record, warnings: [], readOnly: false }));
       },
+      async summaries() {
+        return history
+          .map((e) => ({
+            id: e.id,
+            savedAt: e.savedAt,
+            name: e.name,
+            origin: e.origin,
+            mode: e.mode,
+            winChance: null,
+          }))
+          .reverse();
+      },
       async get(id) {
         const record = history.find((entry) => entry.id === id);
-        return record === undefined ? undefined : { record, warnings: [], readOnly: false };
+        return record === undefined ? undefined : { record, ...viewFlags };
       },
       async rename(id, name) {
         if (failHistorySaves) throw new Error('disk full');
@@ -77,7 +90,11 @@ function makeFakeStorage() {
         const index = history.findIndex((e) => e.id === id);
         if (index !== -1) history.splice(index, 1);
       },
-      async removeAutosaves() {},
+      async removeAutosaves() {
+        for (let i = history.length - 1; i >= 0; i--) {
+          if (history[i]!.origin === 'auto' && history[i]!.name === null) history.splice(i, 1);
+        }
+      },
       async clearAll() {
         history.length = 0;
       },
@@ -101,6 +118,7 @@ function makeFakeStorage() {
   return {
     storage,
     history,
+    viewFlags,
     get liveRecord() {
       return live;
     },
@@ -1128,5 +1146,118 @@ describe('win-chance trace (spec §8.7, ticket 19)', () => {
       elapsedMs: 5,
     });
     expect(appState.winChanceTrace).toEqual(before);
+  });
+});
+
+describe('history list and actions (ticket 22)', () => {
+  const entry = (over: Partial<HistoryEntry>): Omit<HistoryEntry, 'id'> => ({
+    appVersion: '1.0.0',
+    mode: 'odds',
+    state: createDefaultBattleState(99),
+    snapshots: [],
+    winChanceTrace: [],
+    aggregate: null,
+    marginalNotes: [],
+    savedAt: 1,
+    name: null,
+    origin: 'auto',
+    run: null,
+    ...over,
+  });
+
+  it('adopting lists the outgoing live state as an autosave', async () => {
+    const { appState, storage } = await setup();
+    const id = await storage.history.save(entry({ name: 'kept', origin: 'manual' }));
+    await appState.refreshHistory();
+    await appState.openHistoryEntry(id);
+    appState.editConfig((state) => ({ ...state, dieTrainWaits: true }));
+    await vi.waitFor(() => expect(appState.historyEntries).toHaveLength(2));
+    expect(appState.historyEntries.some((e) => e.origin === 'auto')).toBe(true);
+  });
+
+  it('renaming an autosave keeps it through Remove autosaves; clear all removes the rest', async () => {
+    const { appState, storage } = await setup();
+    const keep = await storage.history.save(entry({}));
+    await storage.history.save(entry({}));
+    await appState.renameHistoryEntry(keep, '  the good one ');
+    await appState.renameHistoryEntry(keep + 1, '   '); // blank: ignored, not un-keeping
+    await appState.removeAutosaves();
+    expect(appState.historyEntries.map((e) => e.name)).toEqual(['the good one']);
+    await appState.clearHistory();
+    expect(appState.historyEntries).toEqual([]);
+  });
+
+  it('single delete leaves the rest', async () => {
+    const { appState, storage } = await setup();
+    const a = await storage.history.save(entry({ name: 'a' }));
+    await storage.history.save(entry({ name: 'b' }));
+    await appState.deleteHistoryEntry(a);
+    expect(appState.historyEntries.map((e) => e.name)).toEqual(['b']);
+  });
+
+  it('carries the loader warnings, and a read-only entry is never adopted', async () => {
+    const { appState, storage, fake } = await setup();
+    const id = await storage.history.save(entry({ name: 'newer' }));
+    fake.viewFlags.readOnly = true;
+    fake.viewFlags.warnings = ['dropped field x'];
+    await appState.openHistoryEntry(id);
+    expect(appState.viewingWarnings).toEqual(['dropped field x']);
+    expect(appState.readOnly).toBe(true);
+
+    appState.editConfig((state) => ({ ...state, dieTrainWaits: true }));
+    expect(appState.viewingEntry?.id).toBe(id);
+    expect(fake.history).toHaveLength(1); // no autosave of the live state, nothing adopted
+
+    appState.returnToLive();
+    expect(appState.readOnly).toBe(false);
+    expect(appState.viewingWarnings).toEqual([]);
+  });
+
+  it('never autosaves a read-only preview when its battle ends', async () => {
+    const { appState, storage, fake } = await setup();
+    appState.setMode('play');
+    const id = await storage.history.save(entry({ name: 'newer', mode: 'play' }));
+    fake.viewFlags.readOnly = true;
+    await appState.openHistoryEntry(id);
+    const before = fake.history.length;
+    playToEnd(appState);
+    await Promise.resolve();
+    expect(fake.history).toHaveLength(before);
+  });
+
+  it('renaming the viewed entry updates the banner name', async () => {
+    const { appState, storage } = await setup();
+    const id = await storage.history.save(entry({ name: 'old', origin: 'manual' }));
+    await appState.openHistoryEntry(id);
+    await appState.renameHistoryEntry(id, 'new');
+    expect(appState.viewingEntry?.name).toBe('new');
+  });
+
+  it('deleting the viewed entry returns to the live battle', async () => {
+    const { appState, storage } = await setup();
+    const id = await storage.history.save(entry({ name: 'gone', origin: 'manual' }));
+    await appState.openHistoryEntry(id);
+    await appState.deleteHistoryEntry(id);
+    expect(appState.viewingEntry).toBeNull();
+  });
+
+  it('an older, slower refresh cannot overwrite a newer list', async () => {
+    const { appState, storage } = await setup();
+    await storage.history.save(entry({ name: 'a', origin: 'manual' }));
+    const real = storage.history.summaries;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    storage.history.summaries = async () => {
+      const stale = await real();
+      await gate;
+      return stale;
+    };
+    const slow = appState.refreshHistory(); // sees one entry, finishes last
+    storage.history.summaries = real;
+    await storage.history.save(entry({ name: 'b', origin: 'manual' }));
+    await appState.refreshHistory();
+    release();
+    await slow;
+    expect(appState.historyEntries).toHaveLength(2);
   });
 });
