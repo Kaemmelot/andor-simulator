@@ -31,7 +31,13 @@ function emptyRoundProgress(heroes: RoundProgressHero[] = []): RoundProgress {
   return {
     heroes,
     allyBonus: 0,
-    creature: { strength: 0, strModifier: 0, dieValue: null },
+    creature: {
+      strength: 0,
+      strModifier: 0,
+      dieValue: null,
+      diceFaces: [],
+      diceFacesStartIndex: null,
+    },
     drawIndex: 0,
   };
 }

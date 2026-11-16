@@ -718,7 +718,7 @@ describe('step back (spec §10.10, ticket 17)', () => {
     expect(() => appState.stepBack()).toThrow();
   });
 
-  it('restores the previous round-boundary snapshot, unbounded, and records a rewind marginal note', async () => {
+  it('restores the previous round-boundary snapshot, unbounded, and records nothing', async () => {
     const { appState } = await setup();
     // The default gor is weak enough to die in round 1 against the auto-policy; this test needs
     // at least two rounds played, so give it enough health to survive the first.
@@ -746,7 +746,7 @@ describe('step back (spec §10.10, ticket 17)', () => {
     expect(appState.battleState.round).toBe(1);
     expect(appState.battleState).toEqual(roundOneEnd);
     expect(appState.snapshots).toHaveLength(1);
-    expect(appState.marginalNotes).toEqual([{ round: 2, kind: 'rewind', at: expect.any(Number) }]);
+    expect(appState.marginalNotes).toEqual([]);
 
     // Unbounded: stepping back again reaches round 0, the round snapshots being the whole ring.
     appState.stepBack();
@@ -754,6 +754,85 @@ describe('step back (spec §10.10, ticket 17)', () => {
     expect(appState.snapshots).toHaveLength(0);
   });
 });
+
+describe('mid-round edits and step back', () => {
+  async function midRound() {
+    const ctx = await setup();
+    ctx.appState.editConfig((s) => ({
+      ...s,
+      creature: { ...s.creature, health: { unit: 'willpower', current: 999 } },
+    }));
+    ctx.appState.setMode('play');
+    let result = ctx.appState.step();
+    while (result.kind === 'awaiting' && ctx.appState.battleState.roundAnswers.length < 2) {
+      result = ctx.appState.step(policy(result.at, result.state));
+    }
+    expect(ctx.appState.roundInProgress).toBe(true);
+    return ctx;
+  }
+
+  it('steps back to the start of the current round, not into the previous one', async () => {
+    const { appState } = await midRound();
+    appState.stepBack();
+    expect(appState.battleState.round).toBe(0);
+    expect(appState.battleState.roundAnswers).toEqual([]);
+    expect(appState.roundInProgress).toBe(false);
+  });
+
+  it('ignores a change of who takes part mid-round', async () => {
+    const { appState } = await midRound();
+    const before = appState.battleState;
+    expect(appState.canChangeParticipation).toBe(false);
+    appState.editBattleState((s) => ({
+      ...s,
+      heroes: s.heroes.map((h, i) => (i === 0 ? { ...h, participating: !h.participating } : h)),
+    }));
+    expect(appState.battleState).toBe(before);
+  });
+
+  it('flags a round whose answers no longer fit and reverts to before the breaking edit', async () => {
+    const { appState } = await midRound();
+    const before = appState.battleState;
+    // Stands in for an edit that took away a decision already answered: the first answer no
+    // longer matches the first decision.
+    appState.editBattleState((s) => {
+      const first = s.roundAnswers[0]!;
+      const id = first.id === 'DP-RETREAT' ? 'DP-SHIELD' : 'DP-RETREAT';
+      return { ...s, roundAnswers: [{ ...first, id } as Answer, ...s.roundAnswers.slice(1)] };
+    });
+    expect(appState.roundBroken).toBe(true);
+    expect(appState.hasBlockingError).toBe(true);
+    expect(appState.canRevertEdit).toBe(true);
+    appState.revertEdit();
+    expect(appState.battleState).toBe(before);
+    expect(appState.roundBroken).toBe(false);
+  });
+
+  it('reopens the round just applied with its answers, so stepping on commits it again', async () => {
+    const { appState } = await midRound();
+    let result = appState.step(policy(peek(appState), appState.battleState));
+    while (result.kind === 'awaiting') result = appState.step(policy(result.at, result.state));
+    const applied = appState.battleState;
+    appState.reopenLastRound();
+    expect(appState.battleState.round).toBe(0);
+    expect(appState.battleState.roundAnswers.length).toBeGreaterThan(0);
+    expect(appState.step().state).toEqual(applied);
+  });
+
+  it('starts a new battle from an edit to the starting values once the battle has started', async () => {
+    const { appState } = await midRound();
+    appState.editStartingValues((s) => ({ ...s, allies: { ...s.allies, thorald: true } }));
+    expect(appState.battleState.round).toBe(0);
+    expect(appState.battleState.roundAnswers).toEqual([]);
+    expect(appState.battleState.allies.thorald).toBe(true);
+  });
+});
+
+function peek(appState: { step(answer?: Answer): StepResult }) {
+  const result = appState.step();
+  if (result.kind !== 'awaiting') throw new Error('expected a pending decision');
+  return result.at;
+}
 
 describe('new battle', () => {
   it('goes back to the configuration at round 0 under a new seed and autosaves the outgoing battle', async () => {

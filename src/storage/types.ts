@@ -13,8 +13,8 @@ export type BattleMode = 'odds' | 'autopilot' | 'play';
  * A marginal line (ticket 17, spec §10.12): a rewind or a mid-round config edit, attached to
  * whichever round it happened in rather than described by a `LogEntry` — neither is a decision
  * point, and `LogEntry` is decision-point-shaped (`battle.ts`'s own note on `roundDieOverrides`
- * resetting). `kind: 'rewind'`'s `round` is the round `stepBack()` reopened, matching spec §10.10's
- * "reopens that round's sheet"; `kind: 'config'`'s `round` is whichever round was in progress (or
+ * resetting). `kind: 'rewind'` is only ever read back from older saves — a step back is no longer
+ * recorded (CONTEXT.md: Step back) and the sheet does not show one; `kind: 'config'`'s `round` is whichever round was in progress (or
  * about to start) when the edit landed.
  */
 export interface MarginalNote {

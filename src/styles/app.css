@@ -253,6 +253,34 @@
   color: var(--color-parchment);
 }
 
+/* An item or flip on the round sheet as one toggle, drawn like the hero panel's item chips:
+   bordered, emoji + name, dimmed while not pressed. */
+@utility item-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius);
+  background: var(--color-panel-2);
+  color: var(--color-ink);
+  font-family: inherit;
+  font-size: var(--text-sm);
+  padding: 0.25rem 0.5rem;
+  cursor: pointer;
+
+  &[aria-pressed='true'] {
+    border-color: var(--color-wax);
+  }
+
+  &:disabled {
+    cursor: default;
+  }
+}
+
+@utility item-toggle-off {
+  opacity: 0.5;
+}
+
 /* `<select>` is native, skinned (spec §13.3): correct ARIA and the system picker come free, and
    this is the only part of that bargain the app has to pay for — the chrome around the closed
    control. */

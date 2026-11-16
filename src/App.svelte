@@ -1,8 +1,15 @@
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity';
   import { APP_VERSION, DEFAULT_TEXT_SIZE_PX, TEXT_SIZE_LADDER } from './config';
-  import type { CreatureState, HeroKind, HeroState, PolicySettings, SetupInputs } from './engine';
-  import { reseed } from './engine';
+  import type {
+    BattleState,
+    CreatureState,
+    HeroKind,
+    HeroState,
+    PolicySettings,
+    SetupInputs,
+  } from './engine';
+  import { reseed, validate } from './engine';
   import { m } from './i18n';
   import { type AppState, type BattleMode, type Settings, createAppState } from './state';
   import CreaturePanel from './ui/CreaturePanel.svelte';
@@ -49,12 +56,16 @@
   let appState = $state<AppState | null>(null);
   let openPanel = $state<PanelId | null>(PANEL_IDS.find((id) => id === harness.panel) ?? null);
 
-  // The rail's `[ Game values | Next step ]` switch (spec §10.2, §10.5's own ASCII, ticket 15):
-  // exclusive views, local to this component rather than persisted — it is "which half of the
-  // screen you're looking at right now", not a fact about the battle. Only `play` has a round
-  // sheet to switch to in `odds`, so leaving for it drops straight back to `Game values` rather
-  // than stranding the switch on a view with nothing to show.
-  let showRoundSheet = $state(false);
+  // The tab strip (CONTEXT.md: Starting values, Current values): `Spielwerte | Runde 1 … n |
+  // Aktuelle Werte`. Local to this component rather than persisted — it is "which part of the
+  // battle you're looking at right now", not a fact about the battle. `odds` has no rounds, so
+  // it only ever shows the starting values.
+  type Tab = 'start' | 'rounds' | 'current';
+  let tab = $state<Tab>('rounds');
+  /** A past round's tab; `null` for the live round's. */
+  let viewRound = $state<number | null>(null);
+  let sheetRounds = $state<{ past: number[]; live: number | null }>({ past: [], live: null });
+  let tablist = $state<HTMLElement | null>(null);
 
   // Below 1000 px the history column is a full-screen sheet; this is whether it is up (spec §13.7).
   let historyOpen = $state(false);
@@ -73,7 +84,34 @@
 
   // Whichever hero list actually produced the on-screen aggregate (spec §8.5) is also the one the
   // config cards edit: `workingState` (spec §14.1).
-  const editableState = $derived(appState?.workingState ?? null);
+  const battleStarted = $derived(appState?.canStartNewBattle ?? false);
+  const editingCurrent = $derived(
+    appState !== null && appState.mode !== 'odds' && tab === 'current' && battleStarted,
+  );
+  const editableState = $derived(
+    appState === null ? null : editingCurrent ? appState.battleState : appState.configState,
+  );
+  const editableIssues = $derived(editableState === null ? [] : validate(editableState));
+
+  /** Every config-card edit: a config event on the current values, otherwise an edit to the
+   *  starting values — which, once the battle has started, starts a new one. */
+  function edit(updater: (state: BattleState) => BattleState): void {
+    if (editingCurrent) appState?.editBattleState(updater, { configEvent: true });
+    else appState?.editStartingValues(updater);
+  }
+
+  // A tab that no longer exists (a new battle, a step back) falls back to the live round.
+  $effect(() => {
+    if (viewRound !== null && !sheetRounds.past.includes(viewRound)) viewRound = null;
+    if (tab === 'current' && !battleStarted) tab = 'start';
+  });
+  $effect(() => {
+    void tab;
+    void viewRound;
+    tablist
+      ?.querySelector('[aria-selected="true"]')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  });
 
   // `$derived`, not a plain const (unlike `MODES`/`OUTCOME_BUTTONS` in `RunRail`, which store
   // message *functions* and call them at render time): this stores the called-through *strings*,
@@ -139,7 +177,10 @@
 
   function onModeChange(mode: BattleMode): void {
     appState?.setMode(mode);
-    if (mode === 'odds') showRoundSheet = false; // `odds` has no round sheet
+    if (mode === 'odds') {
+      tab = 'start'; // `odds` has no round sheet
+      viewRound = null;
+    } else if (tab === 'start') tab = 'rounds';
   }
 
   // -------------------------------------------------------------------------
@@ -149,19 +190,15 @@
   // -------------------------------------------------------------------------
 
   function updateHeroes(updater: (heroes: HeroState[]) => HeroState[]): void {
-    appState?.editBattleState((s) => ({ ...s, heroes: updater(s.heroes) }), { configEvent: true });
+    edit((s) => ({ ...s, heroes: updater(s.heroes) }));
   }
 
   function reorderHeroes(order: HeroKind[]): void {
-    appState?.editBattleState((s) => ({ ...s, heroes: reorderHeroesByKind(s.heroes, order) }), {
-      configEvent: true,
-    });
+    edit((s) => ({ ...s, heroes: reorderHeroesByKind(s.heroes, order) }));
   }
 
   function updateCreature(updater: (creature: CreatureState) => CreatureState): void {
-    appState?.editBattleState((s) => ({ ...s, creature: updater(s.creature) }), {
-      configEvent: true,
-    });
+    edit((s) => ({ ...s, creature: updater(s.creature) }));
   }
 
   function updateAllies(
@@ -170,16 +207,14 @@
       dwarves: boolean;
     },
   ): void {
-    appState?.editBattleState((s) => ({ ...s, allies: updater(s.allies) }), {
-      configEvent: true,
-    });
+    edit((s) => ({ ...s, allies: updater(s.allies) }));
   }
 
   /** Unpins the dragon stack and deals a fresh one: `reseed` re-deals an unpinned stack, and needs a
    *  seed that differs from the last or the "new" stack would be the same one again. */
   function reshuffleDragon(): void {
     // Mid-fight the stack records which cards the table has used up; re-dealing would bring them back.
-    appState?.editBattleState((s) =>
+    edit((s) =>
       s.round > 0
         ? s
         : reseed(
@@ -192,7 +227,7 @@
   /** Difficulty and player count both re-fill the creature's preset-derived fields (spec §13.5) —
    *  the same rule `CreaturePanel`'s own preset `<select>` applies, just triggered from elsewhere. */
   function updateSetup(patch: Partial<SetupInputs>): void {
-    appState?.editBattleState((s) => {
+    edit((s) => {
       const setup = { ...s.setup, ...patch };
       const { presetKind } = s.creature;
       return {
@@ -212,7 +247,7 @@
   }
 
   function updatePolicy(updater: (policy: PolicySettings) => PolicySettings): void {
-    appState?.editBattleState((s) => ({ ...s, policy: updater(s.policy) }));
+    edit((s) => ({ ...s, policy: updater(s.policy) }));
   }
 
   /** The seed is a round-0 concept (spec §13.5's "the seed appears only in Settings"): unlike
@@ -220,7 +255,7 @@
    *  also re-deals an unpinned dragon stack — not `editBattleState`, which would silently reseed a
    *  live mid-fight PRNG stream out from under its own decision log. */
   function setSeed(seed: number): void {
-    appState?.editConfig((s) => reseed(s, seed));
+    appState?.editStartingValues((s) => reseed(s, seed));
   }
 
   function setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void {
@@ -256,7 +291,7 @@
     markHarnessReadiness(state);
     if (harnessApplied) return;
     harnessApplied = true;
-    if (applyHarnessParams(state, harness)) showRoundSheet = true;
+    if (applyHarnessParams(state, harness)) tab = 'rounds';
   });
 </script>
 
@@ -266,7 +301,7 @@
   {@const state = appState}
   {@const editable = editableState}
   {@const hasRoundSheet = state.mode !== 'odds'}
-  {@const showingRoundSheet = hasRoundSheet && showRoundSheet}
+  {@const showingRoundSheet = hasRoundSheet && tab === 'rounds'}
   <!-- The two side columns are sized in `rem`, never in `px`: `html { font-size }` *is* the
        text-size setting (spec §13.8), so a `280px` rail keeps its width while everything inside it
        grows, and at 21/24 px every label in the rail wrapped. In `rem` the three columns scale
@@ -340,62 +375,77 @@
       />
 
       {#if hasRoundSheet}
-        <!-- The two-way switch (spec §10.2's own ASCII, ticket 15): exclusive views, the pending
-             prompt never mirrored into it. -->
-        <div class="flex flex-wrap items-center gap-2">
-          <div role="tablist" aria-label={m.round_sheet_view_next_step()} class="flex gap-2">
-            <button
-              type="button"
-              role="tab"
-              class="selector-tab"
-              class:selector-tab-pressed={!showRoundSheet}
-              aria-selected={!showRoundSheet}
-              onclick={() => (showRoundSheet = false)}
-            >
-              {m.round_sheet_view_game_values()}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              class="selector-tab"
-              class:selector-tab-pressed={showRoundSheet}
-              aria-selected={showRoundSheet}
-              onclick={() => (showRoundSheet = true)}
-            >
-              {m.round_sheet_view_next_step()}
-            </button>
-          </div>
-          <button
-            type="button"
-            class="selector-tab ml-auto"
-            disabled={state.readOnly || !state.canStartNewBattle}
-            onclick={() => state.newBattle()}
-          >
-            {m.new_battle()}
-          </button>
+        <!-- Scrolls sideways once the rounds outgrow the width; the active tab is kept in view. -->
+        <div
+          role="tablist"
+          aria-label={m.tabs_label()}
+          class="flex gap-2 overflow-x-auto pb-1"
+          bind:this={tablist}
+        >
+          {@render tabButton(
+            m.round_sheet_view_game_values(),
+            tab === 'start',
+            () => (tab = 'start'),
+          )}
+          {#each sheetRounds.past as round (round)}
+            {@render tabButton(
+              m.tab_round({ round }),
+              tab === 'rounds' && viewRound === round,
+              () => {
+                tab = 'rounds';
+                viewRound = round;
+              },
+            )}
+          {/each}
+          {@render tabButton(
+            sheetRounds.live === null ? m.tab_result() : m.tab_round({ round: sheetRounds.live }),
+            tab === 'rounds' && viewRound === null,
+            () => {
+              tab = 'rounds';
+              viewRound = null;
+            },
+          )}
+          {#if battleStarted}
+            {@render tabButton(m.tab_current_values(), tab === 'current', () => (tab = 'current'))}
+          {/if}
         </div>
+        {#if tab === 'start' && battleStarted}
+          <p role="note" class="text-sm text-(--color-ink-soft)">{m.starting_values_note()}</p>
+        {/if}
       {/if}
 
-      {#if showingRoundSheet}
-        <RoundSheet
-          autopilot={state.mode === 'autopilot'}
-          showWizardFlipHint={state.mode === 'play' && state.settings.showWizardFlipHint}
-          showProjectedBattleValue={state.mode === 'play' &&
-            state.settings.showProjectedBattleValue}
-          onAdvance={() => state.autopilotStep()}
-          onAdvanceToEnd={() => state.autopilotToEnd()}
-          initialSteps={harness.sheetSteps}
-          initialHeadExpanded={harness.sheetHeadOpen}
-          battleState={state.battleState}
-          snapshots={state.snapshots}
-          marginalNotes={state.marginalNotes}
-          finishedFightAutosaveId={state.finishedFightAutosaveId}
-          onStep={(answer, at) => state.step(answer, at)}
-          onEditBattleState={(updater) => state.editBattleState(updater)}
-          onStepBack={() => state.stepBack()}
-          onNameFight={(name) => state.nameFinishedFight(name)}
-        />
-      {:else}
+      {#if hasRoundSheet}
+        <div hidden={!showingRoundSheet}>
+          <RoundSheet
+            autopilot={state.mode === 'autopilot'}
+            showWizardFlipHint={state.mode === 'play' && state.settings.showWizardFlipHint}
+            showProjectedBattleValue={state.mode === 'play' &&
+              state.settings.showProjectedBattleValue}
+            onAdvance={() => state.autopilotStep()}
+            onAdvanceToEnd={() => state.autopilotToEnd()}
+            initialSteps={harness.sheetSteps}
+            initialHeadExpanded={harness.sheetHeadOpen}
+            battleState={state.battleState}
+            snapshots={state.snapshots}
+            marginalNotes={state.marginalNotes}
+            finishedFightAutosaveId={state.finishedFightAutosaveId}
+            onStep={(answer, at) => state.step(answer, at)}
+            onEditBattleState={(updater) => state.editBattleState(updater)}
+            onStepBack={() => state.stepBack()}
+            onNameFight={(name) => state.nameFinishedFight(name)}
+            onReopenRound={() => state.reopenLastRound()}
+            onRevertEdit={() => state.revertEdit()}
+            onNewBattle={() => state.newBattle()}
+            roundInProgress={state.roundInProgress}
+            roundBroken={state.roundBroken}
+            canRevertEdit={state.canRevertEdit}
+            canStartNewBattle={!state.readOnly && state.canStartNewBattle}
+            {viewRound}
+            bind:rounds={sheetRounds}
+          />
+        </div>
+      {/if}
+      {#if !showingRoundSheet}
         <HeroRoster
           heroes={editable?.heroes ?? []}
           selected={openPanel?.startsWith('hero:') ? (openPanel.slice(5) as HeroKind) : null}
@@ -418,7 +468,8 @@
             <HeroPanel
               {kind}
               heroes={editable.heroes}
-              issues={state.issues}
+              issues={editableIssues}
+              participationLocked={editingCurrent && !state.canChangeParticipation}
               onUpdate={updateHeroes}
             />
           {:else if openPanel === 'creature'}
@@ -426,7 +477,7 @@
               creature={editable.creature}
               setup={editable.setup}
               heroes={editable.heroes}
-              issues={state.issues}
+              issues={editableIssues}
               onUpdate={updateCreature}
               onReshuffle={reshuffleDragon}
               fightStarted={editable.round > 0}
@@ -436,7 +487,7 @@
               allies={editable.allies}
               setup={editable.setup}
               heroes={editable.heroes}
-              issues={state.issues}
+              issues={editableIssues}
               onUpdateAllies={updateAllies}
               onUpdateSetup={(value) => updateSetup({ playerCountOverride: value })}
             />
@@ -492,3 +543,16 @@
     </aside>
   </main>
 {/if}
+
+{#snippet tabButton(label: string, selected: boolean, onselect: () => void)}
+  <button
+    type="button"
+    role="tab"
+    class="selector-tab shrink-0"
+    class:selector-tab-pressed={selected}
+    aria-selected={selected}
+    onclick={onselect}
+  >
+    {label}
+  </button>
+{/snippet}

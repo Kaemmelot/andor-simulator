@@ -10,11 +10,11 @@ import {
   type StepResult,
   roundDecisions,
   step,
+  answersForRound,
 } from '../engine';
 import { createAppState, createDefaultBattleState } from '../state';
 import {
   activeRowHero,
-  answersForRound,
   buildRows,
   committedHeroesValue,
   completedRoundNumbers,
@@ -40,7 +40,13 @@ function emptyRoundProgress(heroes: RoundProgressHero[] = []): RoundProgress {
   return {
     heroes,
     allyBonus: 0,
-    creature: { strength: 0, strModifier: 0, dieValue: null },
+    creature: {
+      strength: 0,
+      strModifier: 0,
+      dieValue: null,
+      diceFaces: [],
+      diceFacesStartIndex: null,
+    },
     drawIndex: 0,
   };
 }
@@ -282,7 +288,13 @@ describe('buildRows', () => {
       heroes,
       {
         allyBonus: 0,
-        creature: { strength: 0, strModifier: 0, dieValue: null },
+        creature: {
+          strength: 0,
+          strModifier: 0,
+          dieValue: null,
+          diceFaces: [],
+          diceFacesStartIndex: null,
+        },
         drawIndex: 0,
         heroes: [
           {
@@ -562,7 +574,13 @@ describe('heroRowValue and creatureRowValue', () => {
       creatureRowValue({
         heroes: [],
         allyBonus: 0,
-        creature: { strength: 2, strModifier: 1, dieValue: 9 },
+        creature: {
+          strength: 2,
+          strModifier: 1,
+          dieValue: 9,
+          diceFaces: [],
+          diceFacesStartIndex: null,
+        },
         drawIndex: 0,
       }),
     ).toBe(12);

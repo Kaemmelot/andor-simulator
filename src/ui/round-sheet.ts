@@ -19,6 +19,7 @@ import {
   type HeroKind,
   type HeroState,
   type LogEntry,
+  answersForRound,
   type RoundProgress,
   type StepResult,
   roundDecisions,
@@ -382,9 +383,33 @@ export function dieTrainReveal(
   ) {
     return null;
   }
-  const start = progressHero.diceFacesStartIndex;
-  const die = progressHero.diceFacesDie;
-  return progressHero.diceFaces.map((face, i) => {
+  return landedDice(
+    progressHero.diceFaces,
+    progressHero.diceFacesStartIndex,
+    progressHero.diceFacesDie,
+    roundDieOverrides,
+  );
+}
+
+/** The creature's row as `dieTrainReveal` reads a hero's: `null` until it has rolled. */
+export function creatureDieTrainReveal(
+  roundProgress: RoundProgress,
+  die: Die,
+  roundDieOverrides: readonly (DieOverride | null)[],
+): DieTrainDie[] | null {
+  const { diceFaces, diceFacesStartIndex } = roundProgress.creature;
+  return diceFacesStartIndex === null
+    ? null
+    : landedDice(diceFaces, diceFacesStartIndex, die, roundDieOverrides);
+}
+
+function landedDice(
+  faces: readonly number[],
+  start: number,
+  die: Die,
+  roundDieOverrides: readonly (DieOverride | null)[],
+): DieTrainDie[] {
+  return faces.map((face, i) => {
     const drawIndex = start + i;
     const override = roundDieOverrides[drawIndex] ?? null;
     return {
@@ -480,23 +505,6 @@ export function policyChosenHeroes(
     if (hero !== null && state.roundAnswers[i]?.answerer === 'auto') heroes.add(hero);
   });
   return heroes;
-}
-
-/** Recovers the `Answer[]` a past round was actually resolved with, from the battle's own
- *  permanent `log` (spec §5.8) — a `LogEntry` already carries every field an `Answer` does bar
- *  the name (`answer` in place of `value`), so no replay is needed to get here, only a filter. */
-export function answersForRound(log: readonly LogEntry[], round: number): Answer[] {
-  return log
-    .filter((entry) => entry.round === round)
-    .map(
-      (entry) =>
-        ({
-          id: entry.id,
-          value: entry.answer,
-          answerer: entry.answerer,
-          rationale: entry.rationale,
-        }) as Answer,
-    );
 }
 
 /**

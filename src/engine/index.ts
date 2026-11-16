@@ -42,6 +42,7 @@ export {
   playRound,
   reseed,
   roundDecisions,
+  answersForRound,
   step,
 } from './battle';
 

@@ -238,6 +238,10 @@ export interface RoundProgressCreature {
   strModifier: number;
   /** `null` until `R4` has rolled. */
   dieValue: number | null;
+  /** Every die the creature rolled this round, as landed (overrides applied); `[]` until `R4`. */
+  diceFaces: number[];
+  /** The round-wide draw index of `diceFaces[0]`; `null` until `R4`. */
+  diceFacesStartIndex: number | null;
 }
 
 export interface RoundProgress {
@@ -515,6 +519,8 @@ interface RoundLoopState {
   rolls: Map<HeroKind, HeroRoll>;
   /** `null` until `R4` rolls; the creature rolls after every hero (spec §10.8's `creature —`). */
   creatureDieValue: number | null;
+  creatureFaces: number[];
+  creatureFacesStartIndex: number | null;
   /** This round's overrides, copied in from `BattleState.roundDieOverrides` at the top of `step`
    *  (spec §10.4) — read-only here, consulted by draw order as `drawDie` advances `drawIndex`. */
   dieOverrides: (DieOverride | null)[];
@@ -617,6 +623,8 @@ function roundProgressOf(loop: RoundLoopState): RoundProgress {
       strength: loop.creature.strength,
       strModifier: loop.creature.strModifier,
       dieValue: loop.creatureDieValue,
+      diceFaces: [...loop.creatureFaces],
+      diceFacesStartIndex: loop.creatureFacesStartIndex,
     },
     drawIndex: loop.drawIndex,
   };
@@ -894,7 +902,8 @@ function* runRound(loop: RoundLoopState): Generator<DecisionPoint, RoundResult, 
   }
 
   // R4 — the creature rolls (GAME_RULES.md §1.3, §9); it always adds identical dice.
-  const creatureFaces: number[] = [];
+  const creatureFaces = loop.creatureFaces;
+  loop.creatureFacesStartIndex = loop.drawIndex;
   for (let i = 0, count = creatureDiceCount(loop.creature); i < count; i += 1) {
     creatureFaces.push(drawDie(loop, loop.creature.dice.die));
   }
@@ -1031,6 +1040,8 @@ function resumeRound(state: BattleState): {
     wizardFlipUsed: false,
     rolls: new Map(),
     creatureDieValue: null,
+    creatureFaces: [],
+    creatureFacesStartIndex: null,
     dieOverrides: state.roundDieOverrides,
     drawIndex: 0,
     drawnFaces: [],
@@ -1125,6 +1136,23 @@ export function playRound(
  */
 export function roundDecisions(state: BattleState): DecisionPoint[] {
   return state.outcome === null ? resumeRound(state).points : [];
+}
+
+/** Recovers the `Answer[]` a past round was actually resolved with, from the battle's own
+ *  permanent `log` (spec §5.8) — a `LogEntry` already carries every field an `Answer` does bar
+ *  the name (`answer` in place of `value`), so no replay is needed to get here, only a filter. */
+export function answersForRound(log: readonly LogEntry[], round: number): Answer[] {
+  return log
+    .filter((entry) => entry.round === round)
+    .map(
+      (entry) =>
+        ({
+          id: entry.id,
+          value: entry.answer,
+          answerer: entry.answerer,
+          rationale: entry.rationale,
+        }) as Answer,
+    );
 }
 
 function shuffleDragonCardIds(prngState: PrngState): [CardId[], PrngState] {

@@ -33,10 +33,13 @@
     heroes,
     issues,
     onUpdate,
+    participationLocked = false,
   }: {
     kind: HeroKind;
     heroes: readonly HeroState[];
     issues: readonly Issue[];
+    /** Mid-round, who takes part is fixed (CONTEXT.md: Current values). */
+    participationLocked?: boolean;
     onUpdate: (updater: (heroes: HeroState[]) => HeroState[]) => void;
   } = $props();
 
@@ -130,10 +133,14 @@
       <input
         type="checkbox"
         checked={hero.participating}
+        disabled={participationLocked}
         onchange={(e) => updateHero((h) => ({ ...h, participating: e.currentTarget.checked }))}
       />
       {m.hero_panel_participating()}
     </label>
+    {#if participationLocked}
+      <span class="text-xs text-(--color-ink-soft)">{m.participation_locked()}</span>
+    {/if}
   </div>
 
   <div class="flex flex-wrap gap-4">

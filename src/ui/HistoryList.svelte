@@ -2,6 +2,7 @@
   import { m, modeLabel } from '../i18n';
   import type { BattleMode, HistorySummary } from '../state';
   import { formatPercent } from './format';
+  import { HISTORY_EMOJI } from './emoji';
 
   /**
    * The history column's contents (spec §13.7): the live battle pinned on top — concatenated here,
@@ -80,23 +81,47 @@
     {#each shown as entry (entry.id)}
       {@const win = entry.winChance === null ? null : formatPercent(entry.winChance)}
       <li class="flex flex-col gap-1">
-        <button
-          type="button"
-          class="entry"
-          class:on={viewingId === entry.id}
-          aria-pressed={viewingId === entry.id}
-          onclick={() => onSelect(entry.id)}
-        >
-          <span class:italic={entry.name === null}>{entry.name ?? m.history_unnamed()}</span>
-          <span class="meta">
-            <span class="origin" class:auto={entry.origin === 'auto'}>
-              {entry.origin === 'auto' ? m.history_origin_auto() : m.history_origin_manual()}
+        <div class="flex items-stretch gap-1">
+          <button
+            type="button"
+            class="entry min-w-0"
+            class:on={viewingId === entry.id}
+            aria-pressed={viewingId === entry.id}
+            onclick={() => onSelect(entry.id)}
+          >
+            <span class:italic={entry.name === null}>{entry.name ?? m.history_unnamed()}</span>
+            <span class="meta">
+              <span class="origin" class:auto={entry.origin === 'auto'}>
+                {entry.origin === 'auto' ? m.history_origin_auto() : m.history_origin_manual()}
+              </span>
+              · {modeLabel(entry.mode)}
+              {#if win !== null}· {m.history_win_chance({ percent: win })}{/if}
             </span>
-            · {modeLabel(entry.mode)}
-            {#if win !== null}· {m.history_win_chance({ percent: win })}{/if}
-          </span>
-          <span class="meta">{new Date(entry.savedAt).toLocaleString()}</span>
-        </button>
+            <span class="meta">{new Date(entry.savedAt).toLocaleString()}</span>
+          </button>
+          {#if renamingId !== entry.id}
+            <div class="flex flex-col gap-1">
+              <button
+                type="button"
+                class="entry-action"
+                aria-label={m.history_rename()}
+                title={m.history_rename()}
+                onclick={() => startRename(entry)}
+              >
+                <span aria-hidden="true">{HISTORY_EMOJI.rename}</span>
+              </button>
+              <button
+                type="button"
+                class="entry-action"
+                aria-label={m.history_delete()}
+                title={m.history_delete()}
+                onclick={() => onDelete(entry.id)}
+              >
+                <span aria-hidden="true">{HISTORY_EMOJI.delete}</span>
+              </button>
+            </div>
+          {/if}
+        </div>
         {#if renamingId === entry.id}
           <form
             class="flex gap-1"
@@ -113,15 +138,6 @@
             />
             <button type="submit" class="selector-tab">{m.history_rename_save()}</button>
           </form>
-        {:else}
-          <div class="flex gap-1">
-            <button type="button" class="selector-tab" onclick={() => startRename(entry)}>
-              {m.history_rename()}
-            </button>
-            <button type="button" class="selector-tab" onclick={() => onDelete(entry.id)}>
-              {m.history_delete()}
-            </button>
-          </div>
         {/if}
       </li>
     {/each}
@@ -142,6 +158,20 @@
 </div>
 
 <style>
+  /* Rename and delete, stacked beside the entry: small, so the entry keeps the width. */
+  .entry-action {
+    display: grid;
+    place-items: center;
+    flex: 1;
+    width: 1.75rem;
+    border: 1px solid var(--color-rule);
+    border-radius: var(--radius);
+    background: var(--color-panel-2);
+    font-size: var(--text-xs);
+    line-height: 1;
+    cursor: pointer;
+  }
+
   .entry {
     appearance: none;
     display: flex;

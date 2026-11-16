@@ -261,7 +261,7 @@
         </div>
       </details>
 
-      <div class="flex flex-wrap gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         {#each OUTCOME_BUTTONS as button (button.outcome)}
           <button
             type="button"
@@ -272,6 +272,7 @@
             {button.label()}
           </button>
         {/each}
+        <HelpButton topic="example-fights" label={m.rail_examples_label()} />
       </div>
     {/if}
   </div>

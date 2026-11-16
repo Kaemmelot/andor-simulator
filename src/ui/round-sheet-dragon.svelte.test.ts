@@ -57,6 +57,9 @@ describe('RoundSheet on a dragon (ticket 21)', () => {
           },
           onEditBattleState: vi.fn(),
           onStepBack: vi.fn(),
+          onReopenRound: vi.fn(),
+          onRevertEdit: vi.fn(),
+          onNewBattle: vi.fn(),
           onNameFight: vi.fn(),
           onAdvance: vi.fn(),
           onAdvanceToEnd: vi.fn(),
@@ -64,7 +67,10 @@ describe('RoundSheet on a dragon (ticket 21)', () => {
       }),
     );
 
-    buttonNamed(m.round_sheet_next())!.click();
+    buttonNamed(m.round_sheet_next())!.click(); // the hero's row
+    await tick();
+    expect(buttonNamed(m.dragon_card_resolve())).toBeUndefined();
+    buttonNamed(m.round_sheet_next())!.click(); // the creature's roll, a step of its own
     await tick();
     expect(buttonNamed(m.dragon_card_resolve())).toBeDefined();
     expect(buttonNamed(m.round_sheet_next())?.disabled).toBe(true);

@@ -68,6 +68,9 @@ function mountSheet(props: {
         },
         onEditBattleState: vi.fn(),
         onStepBack: vi.fn(),
+        onReopenRound: vi.fn(),
+        onRevertEdit: vi.fn(),
+        onNewBattle: vi.fn(),
         onNameFight: vi.fn(),
         onAdvance,
         onAdvanceToEnd,
@@ -128,13 +131,13 @@ describe('the projected-battle-value advisory (spec §10.8, ticket 20)', () => {
     mountSheet({ autopilot: false, showProjectedBattleValue: true });
     await stepOnce();
     expect(foot()).toMatch(/heroes \d+\s+·\s+creature/);
-    expect(foot()).toMatch(/expected to reach [\d.]+ · creature expected [\d.]+/);
+    expect(foot()).toMatch(/Expected battle value: heroes [\d.]+ · creature [\d.]+/);
   });
 
   it('shows no projected line by default', async () => {
     mountSheet({ autopilot: false });
     await stepOnce();
-    expect(foot()).not.toMatch(/expected to reach/);
+    expect(foot()).not.toMatch(/Expected battle value/);
   });
 
   it('puts the policy’s flip threshold beside the flip choices only when switched on', async () => {
@@ -146,7 +149,7 @@ describe('the projected-battle-value advisory (spec §10.8, ticket 20)', () => {
   it('shows no flip hint by default', async () => {
     mountSheet({ autopilot: false });
     await stepOnce();
-    expect(foot()).toContain('Decline the flip');
+    expect(foot()).toMatch(/Flip \d+/);
     expect(foot()).not.toMatch(/Flip only for a gain/);
   });
 });

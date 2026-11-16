@@ -16,6 +16,7 @@ import {
   type DieOverride,
   type Issue,
   type StepResult,
+  answersForRound,
   deriveFightSeed,
   hasBlockingError as computeHasBlockingError,
   playRound,
@@ -81,7 +82,7 @@ const EMPTY_RUN: RunStatus = {
 
 /** A round-boundary snapshot as a state to continue from. A committed round's die overrides stay
  *  on its snapshot only so the log can replay that round (`AppState.step`); `snapshots[0]` doubles
- *  as the round-0 document, and neither an odds run nor a rewind may start from the table's dice. */
+ *  as the round-0 document, and neither an odds run nor a step back may start from the table's dice. */
 function asLiveState(snapshot: BattleState): BattleState {
   return snapshot.roundDieOverrides.length === 0
     ? snapshot
@@ -91,6 +92,23 @@ function asLiveState(snapshot: BattleState): BattleState {
 /** The one reactive object every UI component reads from. Every getter is a read-only view; every
  *  mutation goes through a method. Built only by `createAppState`. */
 export type AppState = AppStateImpl;
+
+/** Who takes part, as a comparable key: a mid-round change to it reorders the round's decisions. */
+function participationKey(state: BattleState): string {
+  return state.heroes.map((h) => `${h.kind}:${h.participating}`).join(',');
+}
+
+/** A round in progress whose recorded answers no longer fit its decisions (an edit took away a
+ *  decision already answered) cannot be played on until reverted or reset to its start. */
+function roundCannotReplay(state: BattleState | undefined): boolean {
+  if (state === undefined || state.roundAnswers.length === 0) return false;
+  try {
+    engineStep(state);
+    return false;
+  } catch {
+    return true;
+  }
+}
 
 class AppStateImpl {
   #storage: AndorStorage;
@@ -111,6 +129,9 @@ class AppStateImpl {
   #snapshots = $state.raw<BattleState[]>([]);
   #winChanceTrace = $state.raw<TracePoint[]>([]);
   #marginalNotes = $state.raw<MarginalNote[]>([]);
+  #roundBroken = $derived(roundCannotReplay(this.#battleState));
+  /** The live state from just before the edit that broke the round; memory only (never saved). */
+  #revertState = $state.raw<BattleState | null>(null);
   #aggregate = $state.raw<StoredAggregate | null>(null);
   #lastRun = $state.raw<RunRecord | null>(null);
   #settings = $state.raw<Settings>(DEFAULT_SETTINGS);
@@ -223,7 +244,23 @@ class AppStateImpl {
     return validate(this.workingState);
   }
   get hasBlockingError(): boolean {
-    return computeHasBlockingError(this.issues);
+    return this.#roundBroken || computeHasBlockingError(this.issues);
+  }
+  /** An edit left this round's answers unplayable (see `roundCannotReplay`). */
+  get roundBroken(): boolean {
+    return this.#roundBroken;
+  }
+  get canRevertEdit(): boolean {
+    return this.#roundBroken && this.#revertState !== null;
+  }
+  /** Something has been answered or overridden in the round now being played. */
+  get roundInProgress(): boolean {
+    const s = this.#battleState;
+    return s.roundAnswers.length > 0 || s.roundDieOverrides.some((o) => o !== null);
+  }
+  /** Who takes part can only change at a round boundary. */
+  get canChangeParticipation(): boolean {
+    return this.#mode === 'odds' || !this.roundInProgress;
   }
   get settings(): Settings {
     return this.#settings;
@@ -288,6 +325,7 @@ class AppStateImpl {
   #loadRecord(record: LiveRecord): void {
     this.#mode = record.mode;
     this.#battleState = record.state;
+    this.#revertState = null;
     this.#snapshots = record.snapshots;
     this.#winChanceTrace = record.winChanceTrace;
     this.#marginalNotes = record.marginalNotes;
@@ -453,6 +491,7 @@ class AppStateImpl {
     this.#supersedeCurrentRun();
     this.#scheduleDebounce();
     this.#lastAutosaveId = null;
+    if (!this.#roundBroken) this.#revertState = null;
   }
 
   // Backgrounding deliberately does *not* cancel (spec §11.8): there is no `visibilitychange` /
@@ -545,7 +584,18 @@ class AppStateImpl {
       this.editConfig(updater);
       return;
     }
+    // Mid-round, who takes part is fixed: the round's answers were given to this set of heroes.
+    if (
+      !this.canChangeParticipation &&
+      participationKey(updater(this.#battleState)) !== participationKey(this.#battleState)
+    ) {
+      console.warn('state: participation cannot change mid-round; edit ignored');
+      return;
+    }
+    const wasBroken = this.#roundBroken;
     this.#beforeMutate();
+    const before = this.#battleState;
+    const after = updater(before);
     const fightStarted = this.#battleState.round > 0 || this.#battleState.roundAnswers.length > 0;
     if (options?.configEvent && fightStarted) {
       // Whichever round is in progress (if `roundAnswers` is non-empty, that round has not yet
@@ -556,7 +606,41 @@ class AppStateImpl {
           : this.#battleState.round;
       this.#marginalNotes = [...this.#marginalNotes, { round, kind: 'config', at: this.#now() }];
     }
-    this.#battleState = updater(this.#battleState);
+    this.#battleState = after;
+    if (!wasBroken && this.#roundBroken) this.#revertState = before;
+    this.#afterMutation();
+  }
+
+  /** Undoes every edit since the one that broke the round (`canRevertEdit`). */
+  revertEdit(): void {
+    const restored = this.#revertState;
+    if (restored === null) return;
+    this.#beforeMutate();
+    this.#battleState = restored;
+    this.#afterMutation();
+  }
+
+  /** An edit to the **starting values**: before the battle has started that is setup; after, it
+   *  starts a **new battle** from the edited values. */
+  editStartingValues(updater: (state: BattleState) => BattleState): void {
+    if (this.#mode === 'odds' || !this.canStartNewBattle) this.editConfig(updater);
+    else this.newBattle(updater);
+  }
+
+  /** Reopens the round just applied, with every answer and override it was played with, so one of
+   *  them can be changed before the sheet is put away (CONTEXT.md: Round sheet). The caller steps
+   *  it straight on — re-answering one decision, or with a changed die. */
+  reopenLastRound(): void {
+    if (this.#mode === 'odds') return;
+    const start = this.#snapshots.at(-1);
+    if (start === undefined || this.#battleState.outcome !== null) return;
+    if (this.#battleState.roundAnswers.length > 0 || start.round + 1 !== this.#battleState.round)
+      return;
+    this.#beforeMutate();
+    const answers = answersForRound(this.#battleState.log, this.#battleState.round);
+    // The snapshot stays: it is the start of the round being reopened, as it is mid-round.
+    this.#winChanceTrace = this.#winChanceTrace.filter((p) => p.round <= start.round);
+    this.#battleState = { ...start, roundAnswers: answers };
     this.#afterMutation();
   }
 
@@ -655,28 +739,32 @@ class AppStateImpl {
     return result;
   }
 
-  /** Step back a round, unbounded (spec §10.10, ticket 17): pops the last round-boundary
-   *  snapshot and restores it as the live state, discarding whatever the round being stepped
-   *  back out of had done. The round snapshots are the ring — there is no separate bound. A
-   *  no-op at round 0, where there is nothing to step back to. Records a `'rewind'` marginal note
-   *  on the round it reopens, so the log states the rewind rather than presenting the missing
-   *  round as if it had never been played. Valid only in `play` and `autopilot`. */
+  /** Step back (CONTEXT.md), unbounded: mid-round it resets the current round to its start,
+   *  keeping any config event made meanwhile; at a round boundary it pops the last round-boundary
+   *  snapshot and restores it. A no-op at round 0. Valid only in `play` and `autopilot`. */
   stepBack(): void {
     if (this.#mode === 'odds') {
       throw new Error('state: stepBack() is not valid in odds mode — odds has no rounds');
     }
-    if (this.#snapshots.length === 0) return;
+    if (this.roundInProgress) {
+      this.#beforeMutate();
+      this.#battleState = { ...this.#battleState, roundAnswers: [], roundDieOverrides: [] };
+      this.#afterMutation();
+      return;
+    }
+    // A round stepped into without an answer yet already has its snapshot; it is not a round back.
+    const snapshots =
+      this.#snapshots.at(-1)?.round === this.#battleState.round
+        ? this.#snapshots.slice(0, -1)
+        : this.#snapshots;
+    if (snapshots.length === 0) return;
     this.#beforeMutate();
+    this.#snapshots = snapshots;
 
     const restored = this.#snapshots[this.#snapshots.length - 1]!;
-    const reopenedRound = restored.round + 1;
     this.#snapshots = this.#snapshots.slice(0, -1);
     this.#battleState = asLiveState(restored);
     this.#winChanceTrace = this.#winChanceTrace.filter((p) => p.round <= restored.round);
-    this.#marginalNotes = [
-      ...this.#marginalNotes,
-      { round: reopenedRound, kind: 'rewind', at: this.#now() },
-    ];
 
     this.#afterMutation();
   }
@@ -684,7 +772,7 @@ class AppStateImpl {
   /** New battle (CONTEXT.md): the round-0 configuration under a freshly drawn seed, so the dice
    *  differ. The outgoing battle is autosaved first — unless its own end already saved it. No-op
    *  while the live battle has not left round 0. Valid only in `play` and `autopilot`. */
-  newBattle(): void {
+  newBattle(updater: (state: BattleState) => BattleState = (state) => state): void {
     if (this.#mode === 'odds') {
       throw new Error('state: newBattle() not valid in odds mode — odds never leaves round 0');
     }
@@ -701,7 +789,7 @@ class AppStateImpl {
           this.#saveFailed = true;
         });
     }
-    this.#battleState = reseed(this.configState, this.#drawSeed());
+    this.#battleState = updater(reseed(this.configState, this.#drawSeed()));
     this.#snapshots = [];
     this.#winChanceTrace = this.#winChanceTrace.filter((p) => p.round === 0);
     this.#marginalNotes = [];

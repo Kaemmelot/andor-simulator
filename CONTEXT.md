@@ -85,7 +85,7 @@ The affordance for overriding dice at speed in **play**: the dice of the current
 _Avoid_: Dice entry mode, manual mode (that names the waiting, not the affordance)
 
 **Config event**:
-An entry in the **decision log** recording a change the user made to a **battle state** directly — a **temporary modifier**, an edit to willpower, strength, hours, participation, or an item's *remaining uses*. It is not an answer to a **decision point** and not an **override**: *drinking* the brew is a decision point, *setting it back to two halves* is a config event. The engine never yields for one.
+An entry in the **decision log** recording a change the user made to a **battle state** directly — a **temporary modifier**, an edit to willpower, strength, hours, participation, or an item's *remaining uses* — an edit to the **current values**. An edit to the **starting values** is never a config event; it starts a **new battle**. It is not an answer to a **decision point** and not an **override**: *drinking* the brew is a decision point, *setting it back to two halves* is a config event. The engine never yields for one.
 _Avoid_: Decision, action, edit; calling the use of an item a config event
 
 **Allocation**:
@@ -109,7 +109,7 @@ How a **round sheet** stays consistent under editing: the round is recomputed fr
 _Avoid_: Undo, recalculation, rewind (that names stepping back a round)
 
 **Step back**:
-Returning a battle to the start of the previous **battle round** and reopening its **round sheet**, in **play** and **autopilot**, as many rounds as the user likes. The **decision log** records the step back rather than erasing the round.
+Returning a battle to the start of the previous **battle round** and reopening its **round sheet**, in **play** and **autopilot**, as many rounds as the user likes. Mid-round, the first step back returns to the start of the current round instead. A step back is not recorded anywhere: the rounds stepped over are simply gone.
 _Avoid_: Undo (that names editing within a round), rewind
 
 **Decision log**:
@@ -129,6 +129,14 @@ _Avoid_: Mode B, step mode, preview mode
 **Play**:
 The same live battle, but the human answers every decision point. Used to execute the battle instead of playing it on the table.
 _Avoid_: Mode C, manual mode, interactive mode
+
+**Starting values**:
+The configuration a battle started from — its round-0 snapshot. Once the battle has started, editing them starts a **new battle** from the edited values (the outgoing one becomes an **autosave**); before that, editing them is ordinary setup.
+_Avoid_: Config, setup (when the live values are meant), initial state
+
+**Current values**:
+The **live state**'s heroes and creature as they stand now, editable once the battle has started. Editing them makes a **config event**; a change of who takes part cannot be made mid-round, only at a round boundary.
+_Avoid_: Game values, live config
 
 **Live state**:
 The single battle currently in progress, kept after every step so a reload loses nothing. Shared by all three modes: **autopilot** and **play** differ only in the decision provider, and **odds** simulates from its round-0 snapshot. There is only ever one configured battle, which is why switching modes cannot lose what you configured.
