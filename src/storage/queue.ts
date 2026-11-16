@@ -27,7 +27,7 @@ export function createWriteQueue<T>(write: (value: T) => Promise<void>): WriteQu
     if (next === null) return;
     trailing = null;
     inFlight = write(next.value)
-      .catch(() => {})
+      .catch((error: unknown) => console.error('storage: queued write failed', error))
       .then(() => {
         inFlight = null;
         runNext();

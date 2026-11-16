@@ -76,6 +76,7 @@ describe('createWriteQueue', () => {
   it('a rejected write never wedges the queue for what follows it', async () => {
     const write = vi.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValue(undefined);
     const queue = createWriteQueue(write);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     queue.push('a');
     await queue.flush();
@@ -84,5 +85,7 @@ describe('createWriteQueue', () => {
 
     expect(write).toHaveBeenNthCalledWith(1, 'a');
     expect(write).toHaveBeenNthCalledWith(2, 'b');
+    expect(logged).toHaveBeenCalledTimes(1); // swallowed, but never silently
+    logged.mockRestore();
   });
 });

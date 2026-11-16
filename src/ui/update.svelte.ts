@@ -30,7 +30,9 @@ export async function applyUpdate(
   flush: () => Promise<void>,
   reload: () => void = () => location.reload(),
 ): Promise<void> {
-  await flush().catch(() => {});
-  await updateState.apply?.().catch(() => {});
+  await flush().catch((error: unknown) => console.warn('pwa: flush before update failed', error));
+  await updateState
+    .apply?.()
+    .catch((error: unknown) => console.warn('pwa: skip-waiting failed', error));
   reload();
 }

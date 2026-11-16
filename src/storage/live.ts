@@ -87,7 +87,8 @@ export function createLiveStore(db: IDBDatabase, broadcast: LiveBroadcast): Live
         hasPersistedRequested = true;
         void requestPersistentStorage();
       }
-    } catch {
+    } catch (error) {
+      console.error('storage: live document write failed', error);
       const warning = await checkStorageEstimate();
       for (const listener of saveFailedListeners) listener(warning);
     }

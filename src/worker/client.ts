@@ -83,9 +83,13 @@ export function createWorkerClient(): WorkerClient {
       const spawned = new Worker(new URL('./sim.worker.ts', import.meta.url), { type: 'module' });
       spawned.onmessage = (event: MessageEvent<WorkerToMainMessage>) =>
         handleWorkerMessage(event.data);
-      spawned.onerror = () => handleCrash();
+      spawned.onerror = (event) => {
+        console.error('worker: crashed', event.message);
+        handleCrash();
+      };
       worker = spawned;
-    } catch {
+    } catch (error) {
+      console.error('worker: could not be spawned', error);
       unavailable = true;
       return;
     }

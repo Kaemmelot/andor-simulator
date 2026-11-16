@@ -35,6 +35,7 @@ export default tseslint.config(
   {
     files: ['src/**/*.ts', 'src/**/*.svelte'],
     rules: {
+      'no-console': ['error', { allow: ['info', 'warn', 'error'] }],
       'no-restricted-syntax': [
         'error',
         {

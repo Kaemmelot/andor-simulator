@@ -130,6 +130,7 @@ function errorMessage(
   fightIndex: number,
   fightSeed: number,
 ): WorkerToMainMessage {
+  console.error(`sim.worker: fight ${fightIndex} (seed ${fightSeed}) failed`, error);
   return {
     type: 'error',
     runId,

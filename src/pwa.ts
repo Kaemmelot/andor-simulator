@@ -11,12 +11,19 @@ import { throttle, updateState } from './ui/update.svelte';
 export function startPwa(): void {
   const applyUpdate = registerSW({
     onNeedRefresh() {
+      console.info('pwa: new version waiting');
       updateState.ready = true;
+    },
+    onRegisterError(error: unknown) {
+      console.error('pwa: service worker registration failed', error);
     },
     onRegisteredSW(_url, registration) {
       if (!registration) return;
       const check = throttle(
-        () => void registration.update().catch(() => {}),
+        () =>
+          void registration
+            .update()
+            .catch((error: unknown) => console.warn('pwa: update check failed', error)),
         UPDATE_CHECK_INTERVAL_MS,
       );
       check();
