@@ -51,6 +51,22 @@ describe('Modal', () => {
   });
 });
 
+describe('Modal outside its opener', () => {
+  it('renders at the body, out of a dimmed ancestor, and its controls still respond', async () => {
+    const dimmed = document.createElement('div');
+    dimmed.style.opacity = '0.5';
+    document.body.append(dimmed);
+    mounted.push(mount(HelpButton, { target: dimmed, props: { topic: 'helm', label: 'x' } }));
+    dimmed.querySelector('button')!.click();
+    await tick();
+    expect(dialog()).not.toBeNull();
+    expect(dimmed.contains(dialog())).toBe(false);
+    backdrop()!.click();
+    await tick();
+    expect(dialog()).toBeNull();
+  });
+});
+
 describe('UpdateLamp', () => {
   it('shows only when an update waits; Later and the backdrop both close it and the lamp stays', async () => {
     const onApply = vi.fn().mockResolvedValue(undefined);

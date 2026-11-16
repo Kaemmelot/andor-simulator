@@ -95,30 +95,14 @@
     </select>
   </div>
 
-  <div class="flex flex-col gap-1">
-    <label for="settings-fight-count" class="text-sm text-(--color-ink-soft)"
-      >{m.settings_manual_fight_count_label()}</label
-    >
-    <div class="flex flex-wrap items-center gap-2">
-      <select
-        id="settings-fight-count"
-        class="native-select"
-        value={String(settings.manualFightCount)}
-        onchange={(e) => onSetSetting('manualFightCount', Number(e.currentTarget.value))}
-      >
-        {#each FIGHT_COUNT_LADDER as rung (rung)}
-          <option value={String(rung)}>{rung}</option>
-        {/each}
-      </select>
-      <NumberField
-        value={settings.manualFightCount}
-        min={1}
-        max={1_000_000}
-        label={m.settings_manual_fight_count_label()}
-        onchange={(v) => onSetSetting('manualFightCount', v)}
-      />
-    </div>
-  </div>
+  <NumberField
+    value={settings.manualFightCount}
+    min={1}
+    max={1_000_000}
+    presets={FIGHT_COUNT_LADDER}
+    label={m.settings_manual_fight_count_label()}
+    onchange={(v) => onSetSetting('manualFightCount', v)}
+  />
 
   <div class="flex flex-col gap-1">
     <HelpLabel for="settings-precision" label={m.settings_precision_label()} topic="precision" />
@@ -145,29 +129,15 @@
       {#if delayIsOff}({m.settings_delay_off()}){/if}
     </label>
     {#if !delayIsOff}
-      <label for="settings-delay" class="text-sm text-(--color-ink-soft)"
-        >{m.settings_delay_label()}</label
-      >
-      <div class="flex flex-wrap items-center gap-2">
-        <select
-          id="settings-delay"
-          class="native-select"
-          value={String(delayValue)}
-          onchange={(e) => onSetSetting('autoRunDelayMs', Number(e.currentTarget.value))}
-        >
-          {#each AUTO_RUN_DELAY_LADDER as rung (rung)}
-            <option value={String(rung)}>{rung}</option>
-          {/each}
-        </select>
-        <NumberField
-          value={delayValue}
-          min={0}
-          max={60_000}
-          step={50}
-          label={m.settings_delay_label()}
-          onchange={(v) => onSetSetting('autoRunDelayMs', v)}
-        />
-      </div>
+      <NumberField
+        value={delayValue}
+        min={0}
+        max={60_000}
+        step={50}
+        presets={AUTO_RUN_DELAY_LADDER}
+        label={m.settings_delay_label()}
+        onchange={(v) => onSetSetting('autoRunDelayMs', v)}
+      />
     {/if}
   </div>
 

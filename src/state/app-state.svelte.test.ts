@@ -755,6 +755,51 @@ describe('step back (spec §10.10, ticket 17)', () => {
   });
 });
 
+describe('new battle', () => {
+  it('goes back to the configuration at round 0 under a new seed and autosaves the outgoing battle', async () => {
+    const { appState, storage } = await setup();
+    appState.editConfig((s) => ({
+      ...s,
+      creature: { ...s.creature, health: { unit: 'willpower', current: 999 } },
+    }));
+    appState.setMode('play');
+    const config = appState.configState;
+
+    let result = appState.step();
+    while (result.kind === 'awaiting') result = appState.step(policy(result.at, result.state));
+    expect(appState.battleState.round).toBe(1);
+
+    appState.newBattle();
+    expect(appState.battleState.round).toBe(0);
+    expect(appState.snapshots).toEqual([]);
+    expect(appState.marginalNotes).toEqual([]);
+    expect(appState.battleState.heroes).toEqual(config.heroes);
+    expect(appState.battleState.seed).not.toBe(config.seed);
+    expect(appState.mode).toBe('play');
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const saved = await storage.history.list();
+    expect(saved).toHaveLength(1);
+    expect(saved[0]!.record.origin).toBe('auto');
+    expect(saved[0]!.record.state.round).toBe(1);
+  });
+
+  it('is a no-op at round 0, and does not save the finished battle a second time', async () => {
+    const { appState, storage } = await setup();
+    appState.setMode('autopilot');
+    const seed = appState.battleState.seed;
+    appState.newBattle();
+    expect(appState.battleState.seed).toBe(seed);
+
+    appState.autopilotToEnd();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    appState.newBattle();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(await storage.history.list()).toHaveLength(1);
+    expect(appState.battleState.round).toBe(0);
+  });
+});
+
 describe('config events (spec §10.4, §10.12, ticket 17)', () => {
   it('records a marginal note only once the fight has started, and only when marked as a config event', async () => {
     const { appState } = await setup();

@@ -116,6 +116,8 @@
 @custom-variant leather (&:where([data-theme='leather'] *, [data-theme='leather']));
 
 [data-theme='leather'] {
+  /* Native popups (the `<select>` list) follow the theme only through this. */
+  color-scheme: dark;
   --color-parchment: #221a13;
   --color-parchment-2: #2e2418;
   --color-parchment-3: #3a2e1f;
@@ -143,6 +145,7 @@
 
 @layer base {
   html {
+    color-scheme: light;
     /* Text size is a user setting, 16/18/21/24 px (spec §13.8); `--app-text-size` is set inline
        on the root element by whatever reads the `textSizePx` setting. 16px is both the CSS
        fallback and DEFAULT_TEXT_SIZE_PX (config.ts) — the two are not wired together
@@ -237,6 +240,11 @@
   cursor: pointer;
   font-size: var(--text-sm);
   text-align: center;
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
 }
 
 @utility selector-tab-pressed {
@@ -252,10 +260,26 @@
   appearance: none;
   border: 1px solid var(--color-rule);
   border-radius: var(--radius);
-  background: var(--color-panel-2);
+  /* `appearance: none` drops the native arrow; two gradient halves redraw it in the theme's ink. */
+  background-color: var(--color-panel-2);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--color-ink) 50%),
+    linear-gradient(135deg, var(--color-ink) 50%, transparent 50%);
+  background-position:
+    right 1rem center,
+    right 0.7rem center;
+  background-size: 0.3rem 0.3rem;
+  background-repeat: no-repeat;
   color: var(--color-ink);
-  padding: 0.4rem 0.75rem;
+  padding: 0.4rem 2rem 0.4rem 0.75rem;
   font-size: var(--text-sm);
+
+  /* The open list is drawn by the browser on an opaque surface: the translucent panel token
+     would show the system's own colour through it. */
+  & option {
+    background-color: var(--color-parchment-2);
+    color: var(--color-ink);
+  }
 }
 
 @utility text-input {

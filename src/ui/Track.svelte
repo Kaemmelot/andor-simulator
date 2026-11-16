@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import type { HelpTopic } from '../i18n';
+  import HelpButton from './HelpButton.svelte';
   import {
     bandColorForCell,
     clampToTrack,
@@ -26,6 +28,7 @@
     minSelectable = min,
     value,
     label,
+    help,
     bands = [],
     legend,
     valueText,
@@ -43,6 +46,8 @@
     minSelectable?: number;
     value: number;
     label: string;
+    /** A `?` beside the label opening this help topic (spec §13.6), as on `NumberField`. */
+    help?: HelpTopic;
     bands?: readonly TrackBand[];
     legend?: string;
     valueText?: (value: number) => string;
@@ -119,7 +124,10 @@
 </script>
 
 <div class="track">
-  <div id={labelId} class="track-label">{label}</div>
+  <div class="flex items-center gap-1">
+    <span id={labelId} class="track-label">{label}</span>
+    {#if help}<HelpButton topic={help} {label} />{/if}
+  </div>
   <div
     class="track-grid"
     role="slider"

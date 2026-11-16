@@ -202,6 +202,7 @@
       max={20}
       value={hero.currentWillpower}
       label={m.track_willpower_label()}
+      help="bands"
       bands={willpowerBands}
       legend={willpowerLegend}
       valueText={willpowerValueText}
@@ -209,17 +210,14 @@
       describedBy={willpowerIssue ? `${kind}-willpower-issue` : undefined}
       onchange={(v) => updateHero((h) => ({ ...h, currentWillpower: v }))}
     />
-    <div class="flex items-end gap-2">
-      <NumberField
-        value={hero.wpModifier}
-        min={-20}
-        max={20}
-        label={m.modifier_willpower_label()}
-        help="modifiers"
-        onchange={(v) => updateHero((h) => ({ ...h, wpModifier: v }))}
-      />
-      <HelpButton topic="bands" label={m.track_willpower_label()} />
-    </div>
+    <NumberField
+      value={hero.wpModifier}
+      min={-20}
+      max={20}
+      label={m.modifier_willpower_label()}
+      help="modifiers"
+      onchange={(v) => updateHero((h) => ({ ...h, wpModifier: v }))}
+    />
     {#if willpowerIssue}
       <p id="{kind}-willpower-issue" class="text-xs text-(--color-wax)">
         {issueText(willpowerIssue)}
@@ -230,11 +228,6 @@
   <div class="flex flex-col gap-2">
     <div class="flex items-center gap-2">
       <h3 class="text-sm text-(--color-ink-soft)">{m.hero_panel_items_heading()}</h3>
-      <HelpButton topic="helm" label={m.item_helm()} />
-      <HelpButton topic="runestones" label={m.item_rune_stones()} />
-      <HelpButton topic="brew" label={m.item_brew()} />
-      <HelpButton topic="shield" label={m.item_shield()} />
-      <HelpButton topic="herb" label={m.item_herb()} />
     </div>
     <!-- One bordered chip per item, dimmed when the hero is not carrying it (spec §13.4's legend
          line covers `●○`, the lock and the dimming). Pressing the chip changes what is *carried*;
@@ -252,6 +245,7 @@
           <span class="em" aria-hidden="true">{ITEM_EMOJI.helm}</span>
           {m.item_helm()}
         </button>
+        <HelpButton topic="helm" label={m.item_helm()} />
       </div>
 
       <div class="item" class:off={!hero.items.runeStones}>
@@ -266,6 +260,7 @@
           <span class="em" aria-hidden="true">{ITEM_EMOJI.runeStones}</span>
           {m.item_rune_stones()}
         </button>
+        <HelpButton topic="runestones" label={m.item_rune_stones()} />
       </div>
 
       <div
@@ -294,6 +289,7 @@
         {@render lockButton(m.item_brew(), hero.locks.brew, () =>
           updateHero((h) => ({ ...h, locks: { ...h.locks, brew: !h.locks.brew } })),
         )}
+        <HelpButton topic="brew" label={m.item_brew()} />
       </div>
 
       <div
@@ -322,6 +318,7 @@
         {@render lockButton(m.item_shield(), hero.locks.shield, () =>
           updateHero((h) => ({ ...h, locks: { ...h.locks, shield: !h.locks.shield } })),
         )}
+        <HelpButton topic="shield" label={m.item_shield()} />
       </div>
 
       <!-- All three tokens, always, in one row: "the three herb tokens are assigned from any
@@ -354,6 +351,7 @@
               toggleHerbLock(slot.id, !slot.locked),
             )}
           {/if}
+          <HelpButton topic="herb" label={herbSlotLabel(slot.id)} />
         </div>
       {/each}
     </div>
@@ -423,6 +421,12 @@
 
   .item.off {
     opacity: 0.5;
+  }
+
+  /* The item's own `?`, last inside the chip: centred rather than stretched into an oval. */
+  .item > :global(.help-button) {
+    align-self: center;
+    margin-right: 0.3rem;
   }
 
   /* An item that is carried but has no effect for this hero (the archer's helm, spec §6) — a

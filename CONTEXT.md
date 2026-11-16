@@ -134,6 +134,10 @@ _Avoid_: Mode C, manual mode, interactive mode
 The single battle currently in progress, kept after every step so a reload loses nothing. Shared by all three modes: **autopilot** and **play** differ only in the decision provider, and **odds** simulates from its round-0 snapshot. There is only ever one configured battle, which is why switching modes cannot lose what you configured.
 _Avoid_: Current game, draft, session
 
+**New battle**:
+Replacing the **live state** with the same configuration at round 0 under a freshly drawn **seed**, so the dice differ. The outgoing battle becomes an **autosave** first, so nothing is lost.
+_Avoid_: Restart (that suggests the same seed, i.e. the same dice again), reset, fresh fight
+
 **History entry**:
 A battle state saved out of the live state, carrying a timestamp, an optional name, its **origin**, its mode, its seed, its decision log and **the numbers the app reported at the time**. It is a record of what was *said*, not only of what happened: a later version can recompute the same battle and show the two side by side after a rules correction or a change to the **auto-policy**. Viewing one never overwrites the live state.
 _Avoid_: Save, snapshot, log entry

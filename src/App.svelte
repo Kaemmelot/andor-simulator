@@ -342,26 +342,36 @@
       {#if hasRoundSheet}
         <!-- The two-way switch (spec §10.2's own ASCII, ticket 15): exclusive views, the pending
              prompt never mirrored into it. -->
-        <div role="tablist" aria-label={m.round_sheet_view_next_step()} class="flex gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <div role="tablist" aria-label={m.round_sheet_view_next_step()} class="flex gap-2">
+            <button
+              type="button"
+              role="tab"
+              class="selector-tab"
+              class:selector-tab-pressed={!showRoundSheet}
+              aria-selected={!showRoundSheet}
+              onclick={() => (showRoundSheet = false)}
+            >
+              {m.round_sheet_view_game_values()}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="selector-tab"
+              class:selector-tab-pressed={showRoundSheet}
+              aria-selected={showRoundSheet}
+              onclick={() => (showRoundSheet = true)}
+            >
+              {m.round_sheet_view_next_step()}
+            </button>
+          </div>
           <button
             type="button"
-            role="tab"
-            class="selector-tab"
-            class:selector-tab-pressed={!showRoundSheet}
-            aria-selected={!showRoundSheet}
-            onclick={() => (showRoundSheet = false)}
+            class="selector-tab ml-auto"
+            disabled={state.readOnly || !state.canStartNewBattle}
+            onclick={() => state.newBattle()}
           >
-            {m.round_sheet_view_game_values()}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            class="selector-tab"
-            class:selector-tab-pressed={showRoundSheet}
-            aria-selected={showRoundSheet}
-            onclick={() => (showRoundSheet = true)}
-          >
-            {m.round_sheet_view_next_step()}
+            {m.new_battle()}
           </button>
         </div>
       {/if}

@@ -3,12 +3,16 @@
   import type { TracePoint } from '../storage';
   import HelpButton from './HelpButton.svelte';
   import {
+    PLOT_LEFT,
+    PLOT_RIGHT,
     TRACE_HEIGHT,
     TRACE_WIDTH,
     MIN_TRACE_POINTS,
     imprecisionLabel,
     traceDots,
+    traceGridlines,
     traceLabelParts,
+    traceRoundLabels,
   } from './trace';
 
   /** The win-chance trace under tier 1 (spec §8.7): one dot per round that has a finished
@@ -18,6 +22,8 @@
     $props();
 
   const dots = $derived(traceDots(trace));
+  const gridlines = traceGridlines();
+  const roundLabels = $derived(traceRoundLabels(trace));
   const label = $derived.by(() => {
     if (trace.length < MIN_TRACE_POINTS) return '';
     const { earlier, current } = traceLabelParts(trace);
@@ -30,13 +36,42 @@
 </script>
 
 {#if trace.length >= MIN_TRACE_POINTS}
-  <div class="flex items-center gap-2">
+  {@const last = dots.at(-1)!}
+  <div class="flex items-start gap-2">
+    <!-- Drawn in viewBox units and scaled to the rail's width, text included; the labels are
+         `aria-hidden` because the `aria-label` already reads out every value. -->
     <svg
       role="img"
       aria-label={label}
       viewBox="0 0 {TRACE_WIDTH} {TRACE_HEIGHT}"
-      class="h-6 w-full max-w-48 text-(--color-ink-soft)"
+      class="w-full max-w-xs text-(--color-ink)"
     >
+      <g aria-hidden="true" font-size="9" fill="currentColor">
+        {#each gridlines as line (line.value)}
+          <line
+            x1={PLOT_LEFT}
+            x2={PLOT_RIGHT}
+            y1={line.y}
+            y2={line.y}
+            stroke="var(--color-rule)"
+            stroke-dasharray={line.value === 0.5 ? undefined : '2 2'}
+          />
+          <text x={PLOT_LEFT - 4} y={line.y} text-anchor="end" dominant-baseline="middle"
+            >{line.label}</text
+          >
+        {/each}
+        {#each roundLabels as roundLabel (roundLabel.round)}
+          <text
+            x={roundLabel.x}
+            y={TRACE_HEIGHT - 3}
+            text-anchor="middle"
+            fill="var(--color-ink-soft)">{roundLabel.round}</text
+          >
+        {/each}
+        <text x={last.x + last.r + 3} y={last.y} dominant-baseline="middle" font-weight="bold"
+          >{traceLabelParts(trace).current}</text
+        >
+      </g>
       {#each dots as dot, i (trace[i]!.round)}
         <circle cx={dot.x} cy={dot.y} r={dot.r} fill="currentColor" />
       {/each}

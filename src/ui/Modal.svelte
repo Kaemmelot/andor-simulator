@@ -12,6 +12,13 @@
 
   let dialog: HTMLDivElement;
 
+  // Lifted to `<body>`: rendered in place, any ancestor's `opacity`, `filter` or `transform` (a
+  // dimmed item chip) would fade or trap the dialog with it.
+  function toBody(node: HTMLElement): { destroy(): void } {
+    document.body.append(node);
+    return { destroy: () => node.remove() };
+  }
+
   // Escape anywhere, and Tab wrapped inside the sheet: `aria-modal` alone does not stop focus
   // walking out into the page behind the backdrop.
   function onKeydown(e: KeyboardEvent): void {
@@ -42,7 +49,7 @@
 
 <svelte:window onkeydown={onKeydown} />
 
-<div class="modal">
+<div class="modal" use:toBody>
   <!-- A real button, so the backdrop is reachable and announced like any other control. -->
   <button type="button" class="backdrop" aria-label={m.help_close()} tabindex="-1" onclick={onclose}
   ></button>

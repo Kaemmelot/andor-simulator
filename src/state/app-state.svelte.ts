@@ -215,6 +215,10 @@ class AppStateImpl {
   get workingState(): BattleState {
     return this.#mode === 'odds' ? this.configState : this.#battleState;
   }
+  /** A **new battle** only means something once the live one has left round 0. */
+  get canStartNewBattle(): boolean {
+    return this.#snapshots.length > 0 || this.#battleState.roundAnswers.length > 0;
+  }
   get issues(): Issue[] {
     return validate(this.workingState);
   }
@@ -674,6 +678,33 @@ class AppStateImpl {
       { round: reopenedRound, kind: 'rewind', at: this.#now() },
     ];
 
+    this.#afterMutation();
+  }
+
+  /** New battle (CONTEXT.md): the round-0 configuration under a freshly drawn seed, so the dice
+   *  differ. The outgoing battle is autosaved first — unless its own end already saved it. No-op
+   *  while the live battle has not left round 0. Valid only in `play` and `autopilot`. */
+  newBattle(): void {
+    if (this.#mode === 'odds') {
+      throw new Error('state: newBattle() not valid in odds mode — odds never leaves round 0');
+    }
+    if (!this.canStartNewBattle) return;
+    // A previewed entry is already in history as it stands; adopting it autosaves the live one.
+    const alreadySaved = this.#viewingEntryId !== null || this.#lastAutosaveId !== null;
+    this.#beforeMutate();
+    if (!alreadySaved && !this.#viewingReadOnly) {
+      this.#storage.history
+        .save(this.#buildHistoryDraft('auto', null))
+        .then(() => this.refreshHistory())
+        .catch((error: unknown) => {
+          console.error('history: autosaving the outgoing battle failed', error);
+          this.#saveFailed = true;
+        });
+    }
+    this.#battleState = reseed(this.configState, this.#drawSeed());
+    this.#snapshots = [];
+    this.#winChanceTrace = this.#winChanceTrace.filter((p) => p.round === 0);
+    this.#marginalNotes = [];
     this.#afterMutation();
   }
 
