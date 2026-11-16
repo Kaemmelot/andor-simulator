@@ -159,6 +159,9 @@ class AppStateImpl {
     this.#storageAvailable = init.storageAvailable;
 
     this.#loadRecord(init.initialRecord);
+    // A stale aggregate can be persisted (edit, then the tab closed before the debounce fired);
+    // nothing else would ever recompute it. Read-only records are never run.
+    if (this.#aggregate?.staleness === 'stale' && !this.#readOnly) this.#scheduleDebounce();
 
     this.#unsubscribeWorker = this.#workerClient.subscribe((message) => {
       this.#handleWorkerMessage(message);
@@ -328,7 +331,8 @@ class AppStateImpl {
       this.#storage.history
         .save(draft)
         .then(() => this.refreshHistory())
-        .catch(() => {
+        .catch((error: unknown) => {
+          console.error('history: saving the outgoing live draft failed', error);
           this.#saveFailed = true;
         });
     }
@@ -684,7 +688,8 @@ class AppStateImpl {
         this.#lastAutosaveId = id;
         return this.refreshHistory();
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        console.error('history: autosave failed', error);
         this.#saveFailed = true;
       });
   }
@@ -698,7 +703,8 @@ class AppStateImpl {
     if (id === null) return false;
     try {
       await this.#storage.history.rename(id, name);
-    } catch {
+    } catch (error) {
+      console.error('history: naming the finished fight failed', error);
       this.#saveFailed = true;
       return false;
     }
@@ -713,8 +719,9 @@ class AppStateImpl {
     try {
       const summaries = await this.#storage.history.summaries();
       if (seq === this.#historyRefreshSeq) this.#historyEntries = summaries;
-    } catch {
+    } catch (error) {
       // A list that cannot be read leaves the last one on screen; nothing is lost.
+      console.warn('history: reading the list failed', error);
     }
   }
 
@@ -744,7 +751,8 @@ class AppStateImpl {
   async #editHistory(edit: () => Promise<void>): Promise<void> {
     try {
       await edit();
-    } catch {
+    } catch (error) {
+      console.error('history: edit failed', error);
       this.#saveFailed = true;
     }
     await this.refreshHistory();
@@ -790,6 +798,7 @@ class AppStateImpl {
     this.#currentRunAtBoundary = sourceState.roundAnswers.length === 0;
     this.#runStartedAt = this.#now();
     const runId = this.#workerClient.run(sourceState, { stopping });
+    console.info(`run: started #${runId}`, { seed: sourceState.seed, stopping: stopping.kind });
     this.#run = { kind: 'running', runId, isManual, fightsCompleted: 0, reason: null };
   }
 
@@ -861,6 +870,10 @@ class AppStateImpl {
       }
       case 'done': {
         if (this.#run.kind !== 'running') return;
+        console.info(`run: finished #${message.runId} (${message.reason})`, {
+          fights: message.fightsRun,
+          elapsedMs: Math.round(message.elapsedMs),
+        });
         // Completed runs only, manual or auto (spec §8.7); `odds` has no rounds, so no trace. A
         // half-played round is not "the position after round r", so it must not overwrite point r.
         if (this.#mode !== 'odds' && this.#currentRunAtBoundary && message.fightsRun > 0) {
@@ -916,7 +929,9 @@ class AppStateImpl {
 
   setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void {
     this.#settings = { ...this.#settings, [key]: value };
-    this.#storage.settings.set(key as SettingKey, value).catch(() => {});
+    this.#storage.settings.set(key as SettingKey, value).catch((error: unknown) => {
+      console.error(`storage: saving setting "${key}" failed`, error);
+    });
     if (key === 'locale' && typeof value === 'string' && isLocale(value)) {
       setLocale(value);
     }

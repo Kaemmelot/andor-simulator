@@ -240,6 +240,29 @@ describe('createAppState', () => {
   });
 });
 
+describe('createAppState — a stale aggregate left by a closed tab', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('re-runs on load instead of showing "recomputing" forever', async () => {
+    const { storage } = makeFakeStorage();
+    storage.live.write({
+      appVersion: '0.0.1',
+      mode: 'odds',
+      state: createDefaultBattleState(7),
+      snapshots: [],
+      winChanceTrace: [],
+      aggregate: toStoredAggregate(makeAggregate(), '0.0.1', 'stale'),
+      marginalNotes: [],
+    });
+    const worker = makeFakeWorker();
+    const appState = await createAppState({ storage, workerClient: worker.client });
+    createdAppStates.push(appState);
+    await vi.advanceTimersByTimeAsync(DEFAULT_DEBOUNCE_MS + 10);
+    expect(worker.runs).toHaveLength(1);
+  });
+});
+
 describe('editConfig — the round-0 document (spec §14.1)', () => {
   it('edits the live state directly while round is still 0 (no snapshots yet)', async () => {
     const { appState } = await setup();

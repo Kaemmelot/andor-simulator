@@ -1277,7 +1277,11 @@ export function loadBattleState(raw: unknown): LoadResult {
   }
 
   const state: BattleState = {
-    schemaVersion: typeof record.schemaVersion === 'string' ? record.schemaVersion : SCHEMA_VERSION,
+    // A same-or-older major is defaulted into the current shape right here, so it carries the
+    // current version; keeping the stored one made the worker reject it as stale. A higher major
+    // stays as stored (read-only, never run).
+    schemaVersion:
+      readOnly && typeof record.schemaVersion === 'string' ? record.schemaVersion : SCHEMA_VERSION,
     seed: typeof record.seed === 'number' ? record.seed : 0,
     prngState: typeof record.prngState === 'number' ? record.prngState : createPrngState(0),
     round: typeof record.round === 'number' ? record.round : 0,

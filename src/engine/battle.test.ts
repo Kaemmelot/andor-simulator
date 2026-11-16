@@ -609,6 +609,12 @@ describe('loadBattleState', () => {
     expect(warnings.some((w) => w.includes('legacyField'))).toBe(true);
   });
 
+  it('stamps an older-version state with the current schemaVersion, so the worker accepts it', () => {
+    const raw = JSON.parse(JSON.stringify(makeState())) as Record<string, unknown>;
+    raw.schemaVersion = '1.0.0';
+    expect(loadBattleState(raw).state.schemaVersion).toBe(SCHEMA_VERSION);
+  });
+
   it('never fails to load, even from garbage input', () => {
     expect(() => loadBattleState(null)).not.toThrow();
     expect(() => loadBattleState(undefined)).not.toThrow();

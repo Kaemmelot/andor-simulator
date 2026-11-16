@@ -93,7 +93,8 @@ describe('openStorage', () => {
     expect(loaded!.record.state).not.toHaveProperty('obsoleteField');
     expect(loaded!.record.aggregate).toBeNull();
     expect(loaded!.warnings.some((w) => w.includes('obsoleteField'))).toBe(true);
-    expect(loaded!.record.state.schemaVersion).toBe('0.5.0');
+    // Defaulted into the current shape by the reader, so it carries the current version.
+    expect(loaded!.record.state.schemaVersion).toBe(SCHEMA_VERSION);
     expect(SCHEMA_VERSION.startsWith('1')).toBe(true); // sanity: current major is still 1
 
     await storage.close();
