@@ -1,7 +1,7 @@
 <script lang="ts">
   import HelpButton from './HelpButton.svelte';
   import type { BattleOutcome, HeroState } from '../engine';
-  import { heroLabel, m, modeLabel, stopReasonLabel } from '../i18n';
+  import { heroLabel, m, modeLabel, outcomeLabel, stopReasonLabel } from '../i18n';
   import type { BattleMode, RunRecord, RunStatus, StoredAggregate } from '../state';
   import type { Estimate } from '../stats';
   import {
@@ -15,6 +15,7 @@
   import type { TracePoint } from '../storage';
   import { meanRoundsEstimate, toReport } from './report';
   import WinTrace from './WinTrace.svelte';
+  import { HISTORY_EMOJI } from './emoji';
 
   /**
    * The rail (spec §13.1, §11.9, §12.4): mode, the Run/Stop button, and the three presentation
@@ -47,6 +48,9 @@
     onRun,
     onStop,
     onOpenExampleFight,
+    historyVisible,
+    onToggleHistory,
+    endedOutcome = null,
   }: {
     mode: BattleMode;
     run: RunStatus;
@@ -64,6 +68,12 @@
     onStop: () => void;
     /** Opens fight `fightIndex` of the last run in `play` (spec §8.4). */
     onOpenExampleFight: (fightIndex: number) => void;
+    /** The desktop history column; below 1000 px history is a sheet and this toggle is hidden. */
+    historyVisible: boolean;
+    onToggleHistory: () => void;
+    /** The live fight is over: there is nothing left to estimate, so the outcome replaces the
+     *  chance and Run is off (the engine cannot simulate onward from an ended fight). */
+    endedOutcome?: BattleOutcome | null;
   } = $props();
 
   const report = $derived(aggregate === null ? null : toReport(aggregate, heroes));
@@ -109,26 +119,39 @@
 >
   <!-- `flex-wrap`: three mode names at 24 px are wider than an 18 rem rail, and without it
        "Spielen" was simply cut off at the rail's edge. -->
-  <div role="tablist" aria-label={m.rail_mode_label()} class="flex flex-wrap gap-2">
-    {#each MODES as candidate (candidate)}
-      <button
-        type="button"
-        role="tab"
-        class="selector-tab"
-        class:selector-tab-pressed={mode === candidate}
-        aria-selected={mode === candidate}
-        onclick={() => onModeChange(candidate)}
-      >
-        {modeLabel(candidate)}
-      </button>
-    {/each}
+  <div class="flex items-start gap-2">
+    <div role="tablist" aria-label={m.rail_mode_label()} class="flex grow flex-wrap gap-2">
+      {#each MODES as candidate (candidate)}
+        <button
+          type="button"
+          role="tab"
+          class="selector-tab"
+          class:selector-tab-pressed={mode === candidate}
+          aria-selected={mode === candidate}
+          onclick={() => onModeChange(candidate)}
+        >
+          {modeLabel(candidate)}
+        </button>
+      {/each}
+    </div>
+    <button
+      type="button"
+      class="selector-tab hidden lg:inline-flex"
+      class:selector-tab-pressed={historyVisible}
+      aria-pressed={historyVisible}
+      aria-label={historyVisible ? m.history_hide() : m.history_show()}
+      title={historyVisible ? m.history_hide() : m.history_show()}
+      onclick={onToggleHistory}
+    >
+      <span aria-hidden="true">{HISTORY_EMOJI.column}</span>
+    </button>
   </div>
 
   <div class="flex items-center gap-3">
     <button
       type="button"
       class="selector-tab"
-      disabled={!running && runDisabled}
+      disabled={!running && (runDisabled || endedOutcome !== null)}
       onclick={running ? onStop : onRun}
     >
       {running ? m.rail_stop() : m.rail_run()}
@@ -149,7 +172,7 @@
     ></progress>
   {/if}
 
-  {#if report !== null && abortedShare > 0}
+  {#if report !== null && abortedShare > 0 && endedOutcome === null}
     <p
       class="rounded border border-(--color-wax) bg-(--color-panel-2) p-2 text-sm text-(--color-wax)"
     >
@@ -162,12 +185,20 @@
        bottom-right corner (spec §13.1), so without reserved space it sat on top of the
        "run to see the odds" line. At >=1000 px there is no arrow and no padding. -->
   <div class="relative pr-12 lg:pr-0">
-    {#if report === null}
+    {#if endedOutcome !== null}
+      <h3 class="text-sm text-(--color-ink-soft)">{m.rail_battle_ended()}</h3>
+      <p class="ended">{outcomeLabel(endedOutcome)}</p>
+      <WinTrace {trace} {precisionTarget} />
+    {:else if report === null}
       <p class="text-(--color-ink-soft)">{m.rail_no_run_yet()}</p>
     {:else}
       {@const win = formatPercentEstimate(report.winChance)}
       <!-- Only the figure dims while stale: the label's `?` opens a modal, and a modal drawn inside
            an `opacity` ancestor would be see-through too. -->
+      <h3 class="flex items-center gap-2 text-sm text-(--color-ink-soft)">
+        {m.rail_win_chance_label()}
+        <HelpButton topic="confidence" label={m.rail_win_chance_label()} />
+      </h3>
       <div class:opacity-60={stale}>
         <!-- Tier 1 is "win chance alone, at display size" (spec §8.6): the display face, not the
              body face, and big enough that it is the first thing read across a table. -->
@@ -176,10 +207,6 @@
           <span class="win-ci">&plusmn; {win.halfWidth}</span>
         </p>
       </div>
-      <p class="flex items-center gap-2 text-sm text-(--color-ink-soft)">
-        {m.rail_win_chance_label()}
-        <HelpButton topic="confidence" label={m.rail_win_chance_label()} />
-      </p>
       {#if stale}<p class="text-xs text-(--color-ink-soft)">{m.rail_recomputing()}</p>{/if}
       <WinTrace {trace} {precisionTarget} />
     {/if}
@@ -195,7 +222,7 @@
   </div>
 
   <div class={expanded ? 'flex flex-col gap-4' : 'hidden flex-col gap-4 lg:flex'}>
-    {#if report !== null}
+    {#if report !== null && endedOutcome === null}
       <!-- Tier 2 (spec §8.6): the four shares as bars, so "62 % win, 21 % wipe" is one glance
            rather than four numbers to compare by reading. The win bar is the only moss-green one —
            §8.1 forbids summing *heroes defeated* and *withdrawal* into a single "loss", and giving
@@ -217,49 +244,63 @@
         {/if}
       </p>
 
-      <details open={true} class="hidden lg:block">
-        <summary class="cursor-pointer text-sm">{m.rail_table_toggle()}</summary>
-        {@render heroTable()}
-      </details>
-      <details class="lg:hidden">
-        <summary class="cursor-pointer text-sm">{m.rail_table_toggle()}</summary>
-        {@render heroTable()}
-      </details>
+      <div class="relative hidden lg:block">
+        <details open={true}>
+          <summary class="cursor-pointer pr-8 text-sm">{m.rail_table_toggle()}</summary>
+          {@render heroTable()}
+        </details>
+        <span class="help-on-summary"
+          ><HelpButton topic="hero-table" label={m.rail_table_toggle()} /></span
+        >
+      </div>
+      <div class="relative lg:hidden">
+        <details>
+          <summary class="cursor-pointer pr-8 text-sm">{m.rail_table_toggle()}</summary>
+          {@render heroTable()}
+        </details>
+        <span class="help-on-summary"
+          ><HelpButton topic="hero-table" label={m.rail_table_toggle()} /></span
+        >
+      </div>
 
       {#if isDragonFight}
         <p class="nums text-sm">{m.rail_item_loss()}: {@render pct(report.itemLossChance)}</p>
       {/if}
 
-      <details bind:open={histogramOpen}>
-        <summary class="cursor-pointer text-sm">{m.rail_histogram_toggle()}</summary>
-        <div class="mt-2 flex flex-col gap-2">
-          <HelpButton topic="histogram" label={m.rail_histogram_toggle()} />
-          <!-- The bars are direct children of this fixed-height row on purpose: a percentage
-               `height` only resolves against an ancestor with a non-auto height, and an
-               intermediate flex column here (auto height, sized by its own label/count content)
-               made every bar compute to 0 and disappear, leaving only the numbers below it. -->
-          <div class="nums flex h-16 items-end gap-1">
-            {#each histogramBins as bin (bin.label)}
-              <div
-                class="flex-1 bg-(--color-gold)"
-                style="height: {histogramMax === 0 ? 0 : (bin.count / histogramMax) * 100}%"
-              ></div>
-            {/each}
+      <div class="relative">
+        <details bind:open={histogramOpen}>
+          <summary class="cursor-pointer pr-8 text-sm">{m.rail_histogram_toggle()}</summary>
+          <div class="mt-2 flex flex-col gap-2">
+            <!-- The bars are direct children of this fixed-height row on purpose: a percentage
+                 `height` only resolves against an ancestor with a non-auto height, and an
+                 intermediate flex column here (auto height, sized by its own label/count content)
+                 made every bar compute to 0 and disappear, leaving only the numbers below it. -->
+            <div class="nums flex h-16 items-end gap-1">
+              {#each histogramBins as bin (bin.label)}
+                <div
+                  class="flex-1 bg-(--color-gold)"
+                  style="height: {histogramMax === 0 ? 0 : (bin.count / histogramMax) * 100}%"
+                ></div>
+              {/each}
+            </div>
+            <div class="nums flex gap-1">
+              {#each histogramBins as bin (bin.label)}
+                <div class="flex flex-1 flex-col items-center gap-0.5">
+                  <span class="text-xs">{bin.label}</span>
+                  <span class="text-xs">{bin.count}</span>
+                </div>
+              {/each}
+            </div>
+            <label class="flex items-center gap-2 text-sm">
+              <input type="checkbox" bind:checked={showAll20} />
+              {m.rail_histogram_show_all()}
+            </label>
           </div>
-          <div class="nums flex gap-1">
-            {#each histogramBins as bin (bin.label)}
-              <div class="flex flex-1 flex-col items-center gap-0.5">
-                <span class="text-xs">{bin.label}</span>
-                <span class="text-xs">{bin.count}</span>
-              </div>
-            {/each}
-          </div>
-          <label class="flex items-center gap-2 text-sm">
-            <input type="checkbox" bind:checked={showAll20} />
-            {m.rail_histogram_show_all()}
-          </label>
-        </div>
-      </details>
+        </details>
+        <span class="help-on-summary"
+          ><HelpButton topic="histogram" label={m.rail_histogram_toggle()} /></span
+        >
+      </div>
 
       <div class="flex flex-wrap items-center gap-2">
         {#each OUTCOME_BUTTONS as button (button.outcome)}
@@ -289,15 +330,12 @@
           <th class="py-1 pr-2 font-normal">{m.rail_table_hero()}</th>
           <th class="py-1 pr-2 font-normal">
             {m.rail_table_knockout()}
-            <HelpButton topic="knockout" label={m.rail_table_knockout()} />
           </th>
           <th class="py-1 pr-2 font-normal">
             {m.rail_table_willpower_left()}
-            <HelpButton topic="willpower-left" label={m.rail_table_willpower_left()} />
           </th>
           <th class="py-1 font-normal">
             {m.rail_table_strength_loss()}
-            <HelpButton topic="knockout" label={m.rail_table_strength_loss()} />
           </th>
         </tr>
       </thead>
@@ -351,11 +389,27 @@
 {/snippet}
 
 <style>
+  /* The `?` sits on the summary line but outside the `<summary>`: inside it, the press toggled
+     the section and the open modal became part of the summary's accessible name. */
+  .help-on-summary {
+    position: absolute;
+    top: 0;
+    right: 0;
+  }
+
   .win {
     margin: 0;
     font-family: var(--font-display);
     font-size: 2.75rem;
     line-height: 1;
+    color: var(--color-wax);
+  }
+
+  .ended {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: var(--text-2xl);
+    line-height: 1.1;
     color: var(--color-wax);
   }
 

@@ -13,8 +13,8 @@
   } from './round-sheet';
 
   /**
-   * One applied round, read-only, as its own tab (CONTEXT.md: Round sheet): the same hours line,
-   * per-hero modifiers and landed dice the live sheet shows, read straight off the round's
+   * One applied round, read-only, as its own tab (CONTEXT.md: Round sheet): the same per-hero
+   * hours paid, modifiers and landed dice the live sheet shows, read straight off the round's
    * `memory`/`progress`. One grid for every row, so names, dice and values line up.
    */
   let {
@@ -41,12 +41,6 @@
       creature: creatureValue === null ? '—' : String(creatureValue),
     })}
   </h3>
-  <p class="text-xs text-(--color-ink-soft)">
-    {m.round_sheet_head_hours_line({
-      hours: past.memory.hoursPaid.size,
-      overtime: past.memory.overtimePaid.size,
-    })}
-  </p>
   <div class="grid grid-cols-[auto_auto_1fr_auto] items-center gap-x-3 gap-y-1 text-sm [&>*]:py-1">
     {#each past.rows as row (row.hero)}
       {@const heroState = past.heroes.find((h) => h.kind === row.hero)}
@@ -55,6 +49,11 @@
       <span>{HERO_EMOJI[row.hero]} {heroLabel(row.hero)}</span>
       <span class="nums text-xs">{dice === null ? '' : dice.map((d) => d.natural).join(', ')}</span>
       <span class="text-xs text-(--color-ink-soft)">
+        {#if past.memory.overtimePaid.has(row.hero)}
+          {m.round_sheet_head_overtime_paid()}
+        {:else if past.memory.hoursPaid.has(row.hero)}
+          {m.round_sheet_head_hour_paid()}
+        {/if}
         {#if past.policyHeroes.has(row.hero)}{m.round_sheet_policy_chose()}{/if}
         {#if mods !== null}<span class="nums">{mods}</span>{/if}
       </span>

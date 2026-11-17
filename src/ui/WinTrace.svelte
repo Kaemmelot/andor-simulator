@@ -37,7 +37,11 @@
 
 {#if trace.length >= MIN_TRACE_POINTS}
   {@const last = dots.at(-1)!}
-  <div class="flex items-start gap-2">
+  <h3 class="flex items-center gap-2 text-sm text-(--color-ink-soft)">
+    {m.rail_trace_heading()}
+    <HelpButton topic="trace" label={m.rail_trace_heading()} />
+  </h3>
+  <div>
     <!-- Drawn in viewBox units and scaled to the rail's width, text included; the labels are
          `aria-hidden` because the `aria-label` already reads out every value. -->
     <svg
@@ -76,6 +80,5 @@
         <circle cx={dot.x} cy={dot.y} r={dot.r} fill="currentColor" />
       {/each}
     </svg>
-    <HelpButton topic="trace" label={m.rail_win_chance_label()} />
   </div>
 {/if}

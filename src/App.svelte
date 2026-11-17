@@ -11,7 +11,13 @@
   } from './engine';
   import { reseed, validate } from './engine';
   import { m } from './i18n';
-  import { type AppState, type BattleMode, type Settings, createAppState } from './state';
+  import {
+    type AppState,
+    type BattleMode,
+    type Settings,
+    SIDEBAR_WIDTH_REM,
+    createAppState,
+  } from './state';
   import CreaturePanel from './ui/CreaturePanel.svelte';
   import {
     applyCreaturePreset,
@@ -27,6 +33,7 @@
   import { reorderHeroesByKind } from './ui/hero-order';
   import { applyHarnessParams, markHarnessReadiness, readHarnessParams } from './ui/harness';
   import RoundSheet from './ui/RoundSheet.svelte';
+  import ResizeHandle from './ui/ResizeHandle.svelte';
   import RunRail from './ui/RunRail.svelte';
   import SelectorRow from './ui/SelectorRow.svelte';
   import SettingsPanel from './ui/SettingsPanel.svelte';
@@ -69,6 +76,8 @@
 
   // Below 1000 px the history column is a full-screen sheet; this is whether it is up (spec §13.7).
   let historyOpen = $state(false);
+  /** A sidebar's width while it is being dragged; the setting is written once, on release. */
+  let dragWidth = $state<{ rail?: number; history?: number }>({});
 
   $effect(() => {
     let cancelled = false;
@@ -305,9 +314,17 @@
   <!-- The two side columns are sized in `rem`, never in `px`: `html { font-size }` *is* the
        text-size setting (spec §13.8), so a `280px` rail keeps its width while everything inside it
        grows, and at 21/24 px every label in the rail wrapped. In `rem` the three columns scale
-       with the type, exactly as `max-w-6xl` already does. -->
+       with the type. -->
+  {@const railRem = dragWidth.rail ?? state.settings.railWidthRem}
+  {@const historyRem = dragWidth.history ?? state.settings.historyWidthRem}
+  {@const historyShown = state.settings.historyVisible}
+  <!-- Full width: the theme resets Tailwind's `--container-*` scale, so there is no page cap. The
+       handles are grid columns of their own in what used to be the 1.5 rem gap. -->
   <main
-    class="mx-auto flex max-w-6xl flex-col gap-4 p-4 lg:grid lg:grid-cols-[18rem_minmax(0,1fr)_20rem] lg:items-start lg:gap-6"
+    class="flex flex-col gap-4 p-4 lg:grid lg:grid-cols-(--main-cols) lg:items-start lg:gap-x-0 lg:gap-y-6"
+    style:--main-cols="{railRem}rem 1.5rem minmax(0, 1fr){historyShown
+      ? ` 1.5rem ${historyRem}rem`
+      : ''}"
   >
     <RunRail
       mode={state.mode}
@@ -324,7 +341,11 @@
       onRun={() => state.runManual()}
       onStop={() => state.cancelRun()}
       onOpenExampleFight={(fightIndex) => state.openExampleFight(fightIndex)}
+      endedOutcome={state.mode === 'odds' ? null : state.battleState.outcome}
+      historyVisible={historyShown}
+      onToggleHistory={() => setSetting('historyVisible', !historyShown)}
     />
+    {@render resizeHandle('rail', railRem)}
 
     <section class="flex flex-col gap-4">
       <!-- Spec §14.10: everything works, nothing survives a reload, and the app says so rather
@@ -436,6 +457,7 @@
             onReopenRound={() => state.reopenLastRound()}
             onRevertEdit={() => state.revertEdit()}
             onNewBattle={() => state.newBattle()}
+            onNextBattle={() => state.nextBattle()}
             roundInProgress={state.roundInProgress}
             roundBroken={state.roundBroken}
             canRevertEdit={state.canRevertEdit}
@@ -452,6 +474,11 @@
           locale={state.settings.locale}
           onselect={(kind) => selectPanel(`hero:${kind}`)}
           onreorder={reorderHeroes}
+          participationLocked={editingCurrent && !state.canChangeParticipation}
+          onparticipate={(kind, participating) =>
+            updateHeroes((list) =>
+              list.map((h) => (h.kind === kind ? { ...h, participating } : h)),
+            )}
         />
         <SelectorRow
           items={configPanels}
@@ -469,7 +496,6 @@
               {kind}
               heroes={editable.heroes}
               issues={editableIssues}
-              participationLocked={editingCurrent && !state.canChangeParticipation}
               onUpdate={updateHeroes}
             />
           {:else if openPanel === 'creature'}
@@ -510,8 +536,11 @@
 
     <!-- "History is its own scroll container ... It never rides the page" (spec §13.7): a sticky
          column from 1000 px, a full-screen sheet below it — one element, so one filter state. -->
+    {#if historyShown}{@render resizeHandle('history', historyRem)}{/if}
     <aside
-      class="panel fixed inset-0 z-40 flex-col gap-2 overflow-y-auto p-4 lg:sticky lg:inset-auto lg:top-4 lg:z-auto lg:flex lg:max-h-[calc(100dvh-2rem)]"
+      class="panel fixed inset-0 z-40 flex-col gap-2 overflow-y-auto p-4 lg:sticky lg:inset-auto lg:top-4 lg:z-auto lg:max-h-[calc(100dvh-2rem)] {historyShown
+        ? 'lg:flex'
+        : 'lg:hidden'}"
       class:flex={historyOpen}
       class:hidden={!historyOpen}
     >
@@ -543,6 +572,21 @@
     </aside>
   </main>
 {/if}
+
+{#snippet resizeHandle(side: 'rail' | 'history', value: number)}
+  <ResizeHandle
+    {side}
+    {value}
+    min={SIDEBAR_WIDTH_REM[side].min}
+    max={SIDEBAR_WIDTH_REM[side].max}
+    label={side === 'rail' ? m.resize_rail() : m.resize_history()}
+    oninput={(rem) => (dragWidth = { ...dragWidth, [side]: rem })}
+    onchange={(rem) => {
+      setSetting(side === 'rail' ? 'railWidthRem' : 'historyWidthRem', rem);
+      dragWidth = { ...dragWidth, [side]: undefined };
+    }}
+  />
+{/snippet}
 
 {#snippet tabButton(label: string, selected: boolean, onselect: () => void)}
   <button

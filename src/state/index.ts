@@ -13,7 +13,12 @@ export type {
 export { createAppState } from './app-state.svelte';
 
 export { createDefaultBattleState } from './bootstrap';
-export { DEFAULT_SETTINGS, hydrateSettings } from './settings';
+export {
+  DEFAULT_SETTINGS,
+  SIDEBAR_WIDTH_REM,
+  clampSidebarWidth,
+  hydrateSettings,
+} from './settings';
 
 // `AppState.aggregate` is already typed `StoredAggregate | null` (from `storage`, which `ui` may
 // not import directly, spec §2.3); re-exported here as a type only so `ui` can name the shape

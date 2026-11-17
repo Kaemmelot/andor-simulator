@@ -47,6 +47,7 @@ import {
 } from '../storage';
 import { type WorkerClient, createWorkerClient } from '../worker/client';
 import { createDefaultBattleState } from './bootstrap';
+import { nextBattleHeroes } from './next-battle';
 import {
   autoRunStopping,
   manualStopping,
@@ -239,6 +240,11 @@ class AppStateImpl {
   /** A **new battle** only means something once the live one has left round 0. */
   get canStartNewBattle(): boolean {
     return this.#snapshots.length > 0 || this.#battleState.roundAnswers.length > 0;
+  }
+  /** The fight being run from has an outcome: nothing is left to simulate, and the engine refuses
+   *  to step it, so no run may start (the rail shows the outcome instead of a chance). */
+  get battleEnded(): boolean {
+    return this.workingState.outcome !== null;
   }
   get issues(): Issue[] {
     return validate(this.workingState);
@@ -516,7 +522,7 @@ class AppStateImpl {
   }
 
   #triggerAutoRun(): void {
-    if (this.hasBlockingError) return;
+    if (this.hasBlockingError || this.battleEnded) return;
     this.#startRun(false);
   }
 
@@ -796,6 +802,17 @@ class AppStateImpl {
     this.#afterMutation();
   }
 
+  /** Next battle (CONTEXT.md): once the live battle has ended, a new battle that starts where
+   *  this one left the heroes — the creature and everything else from the starting values. The
+   *  win-chance trace goes with the old fight: even its round-0 point was for other heroes. */
+  nextBattle(): void {
+    if (this.#mode === 'odds' || this.#battleState.outcome === null) return;
+    const ended = this.#battleState.heroes;
+    this.newBattle((state) => ({ ...state, heroes: nextBattleHeroes(state.heroes, ended) }));
+    this.#winChanceTrace = [];
+    this.#writeLiveDoc();
+  }
+
   #autosaveOnBattleEnd(): void {
     // The preview of a higher-major entry is a lenient, degraded copy; saving it would plant that
     // copy in history as if it were a fight (spec §5.9).
@@ -924,7 +941,7 @@ class AppStateImpl {
   /** Draws a fresh run seed and starts a manual run (spec §11.7, §12.1) — the only user action
    *  that ever draws one mid-session. No-op while `hasBlockingError`. */
   runManual(): void {
-    if (this.hasBlockingError) return;
+    if (this.hasBlockingError || this.battleEnded) return;
     this.#beforeMutate();
     this.#clearTimers();
     this.#supersedeCurrentRun();

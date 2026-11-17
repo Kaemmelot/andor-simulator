@@ -28,13 +28,30 @@
     locale,
     onselect,
     onreorder,
+    participationLocked = false,
+    onparticipate,
   }: {
     heroes: readonly HeroState[];
     selected: HeroKind | null;
     locale: string;
     onselect: (kind: HeroKind) => void;
     onreorder: (order: HeroKind[]) => void;
+    /** Mid-round, who takes part is fixed (CONTEXT.md: Current values). */
+    participationLocked?: boolean;
+    onparticipate: (kind: HeroKind, participating: boolean) => void;
   } = $props();
+
+  /** The checkbox sits inside a drag item: keep its presses from starting a drag (pointer or
+   *  keyboard). `svelte-dnd-action` listens on the item itself, so this must be a direct
+   *  listener; Svelte's delegated `on…` handlers run at the root, too late to stop it. */
+  function keepOutOfDrag(element: HTMLElement): () => void {
+    const stop = (event: Event) => event.stopPropagation();
+    const events = ['mousedown', 'touchstart', 'keydown'] as const;
+    for (const type of events) element.addEventListener(type, stop);
+    return () => {
+      for (const type of events) element.removeEventListener(type, stop);
+    };
+  }
 
   // `dndzone` injects a synthetic shadow item mid-drag, marked by this property. Within one zone
   // it keeps the dragged item's own `id`, but a placeholder arriving from elsewhere carries an id
@@ -128,15 +145,36 @@
            floating dragged element to match the shadow placeholder's measured size, so an empty
            `<div>` here collapsed the thing under the finger to its own padding and the hero's
            name spilled out of it. Same content, same grid cell, `visibility: hidden`. -->
-      <ChipTile
-        {...chip}
-        order={index + 1}
-        ghost={item[SHADOW_ITEM_MARKER_PROPERTY_NAME] === true}
-        selected={selected === item.id}
-        onselect={() => onselect(item.id)}
-      />
+      {@const ghost = item[SHADOW_ITEM_MARKER_PROPERTY_NAME] === true}
+      {@const hero = heroes.find((h) => h.kind === item.id)}
+      <!-- The checkbox is a sibling of the chip's button, never inside it: a control inside a
+           button is invalid and its press would also select the chip. -->
+      <div class="cell">
+        <ChipTile
+          {...chip}
+          order={index + 1}
+          {ghost}
+          selected={selected === item.id}
+          onselect={() => onselect(item.id)}
+        />
+        {#if !ghost && hero !== undefined}
+          <input
+            type="checkbox"
+            class="take-part"
+            aria-label={m.roster_participating({ hero: chip.name })}
+            title={participationLocked ? m.participation_locked() : m.hero_panel_participating()}
+            checked={hero.participating}
+            disabled={participationLocked}
+            onchange={(e) => onparticipate(item.id, e.currentTarget.checked)}
+            {@attach keepOutOfDrag}
+          />
+        {/if}
+      </div>
     {/each}
   </div>
+  {#if participationLocked}
+    <p class="text-xs text-(--color-ink-soft)">{m.participation_locked()}</p>
+  {/if}
   <p class="text-xs text-(--color-ink-soft)">{m.roster_bias_note()}</p>
 </div>
 
@@ -158,6 +196,18 @@
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 0.4rem;
     touch-action: none;
+  }
+
+  .cell {
+    position: relative;
+    display: grid;
+    min-width: 0;
+  }
+
+  .take-part {
+    position: absolute;
+    top: 0.3rem;
+    right: 0.3rem;
   }
 
   /* Two by two, which keeps the four heroes a single block and keeps hero order readable as

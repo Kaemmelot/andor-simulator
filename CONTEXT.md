@@ -146,6 +146,10 @@ _Avoid_: Current game, draft, session
 Replacing the **live state** with the same configuration at round 0 under a freshly drawn **seed**, so the dice differ. The outgoing battle becomes an **autosave** first, so nothing is lost.
 _Avoid_: Restart (that suggests the same seed, i.e. the same dice again), reset, fresh fight
 
+**Next battle**:
+The **new battle** that follows one that has ended: the heroes start from where the ended battle left them — strength, willpower (a knocked-out hero at 3), hours, overtime and items as used up — taking part as they did at its start, with their **temporary modifier**s cleared. The creature and everything else come from the **starting values**. Offered only once a battle has an outcome; before that, the choice is a **new battle**.
+_Avoid_: Continue, rematch (the creature is not carried over)
+
 **History entry**:
 A battle state saved out of the live state, carrying a timestamp, an optional name, its **origin**, its mode, its seed, its decision log and **the numbers the app reported at the time**. It is a record of what was *said*, not only of what happened: a later version can recompute the same battle and show the two side by side after a rules correction or a change to the **auto-policy**. Viewing one never overwrites the live state.
 _Avoid_: Save, snapshot, log entry

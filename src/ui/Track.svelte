@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, type Snippet } from 'svelte';
   import type { HelpTopic } from '../i18n';
   import HelpButton from './HelpButton.svelte';
   import {
@@ -49,7 +49,7 @@
     /** A `?` beside the label opening this help topic (spec §13.6), as on `NumberField`. */
     help?: HelpTopic;
     bands?: readonly TrackBand[];
-    legend?: string;
+    legend?: Snippet;
     valueText?: (value: number) => string;
     rowSize?: number;
     invalid?: boolean;
@@ -160,7 +160,7 @@
     {/each}
   </div>
   {#if legend}
-    <p class="track-legend">{legend}</p>
+    <div class="track-legend">{@render legend()}</div>
   {/if}
 </div>
 

@@ -281,6 +281,22 @@
   opacity: 0.5;
 }
 
+/* A panel's banner (hero or creature): its title and the chip saying what it rolls now. */
+@utility panel-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  color: var(--color-wax);
+}
+
+@utility dice-chip {
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius);
+  padding: 0.1rem 0.4rem;
+  font-size: var(--text-sm);
+  color: var(--color-ink-soft);
+}
+
 /* `<select>` is native, skinned (spec §13.3): correct ARIA and the system picker come free, and
    this is the only part of that bargain the app has to pay for — the chrome around the closed
    control. */

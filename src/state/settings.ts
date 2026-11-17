@@ -34,7 +34,21 @@ export interface Settings {
   /** The two `play` advisories (spec §10.9) — opt-in, off by default. */
   showWizardFlipHint: boolean;
   showProjectedBattleValue: boolean;
+  /** The desktop columns (spec §13.1), user-resizable from their default width upward. */
+  railWidthRem: number;
+  historyWidthRem: number;
+  historyVisible: boolean;
 }
+
+/** `rem`, never `px`, for the reason `App.svelte`'s grid gives: the text-size setting is the root
+ *  font size, so the columns must scale with it. The default is the minimum: below it labels cut. */
+export const SIDEBAR_WIDTH_REM = {
+  rail: { min: 18, max: 36 },
+  history: { min: 20, max: 40 },
+} as const;
+
+export const clampSidebarWidth = (side: keyof typeof SIDEBAR_WIDTH_REM, rem: number): number =>
+  Math.min(SIDEBAR_WIDTH_REM[side].max, Math.max(SIDEBAR_WIDTH_REM[side].min, rem));
 
 export const DEFAULT_SETTINGS: Settings = {
   locale: DEFAULT_LOCALE,
@@ -47,6 +61,9 @@ export const DEFAULT_SETTINGS: Settings = {
   advancedDisclosureOpen: false,
   showWizardFlipHint: DEFAULT_SHOW_WIZARD_FLIP_HINT,
   showProjectedBattleValue: DEFAULT_SHOW_PROJECTED_BATTLE_VALUE,
+  railWidthRem: SIDEBAR_WIDTH_REM.rail.min,
+  historyWidthRem: SIDEBAR_WIDTH_REM.history.min,
+  historyVisible: true,
 };
 
 const THEMES: readonly Theme[] = ['light', 'dark', 'system'];
@@ -93,5 +110,11 @@ export function hydrateSettings(raw: Partial<Record<SettingKey, unknown>>): Sett
       'showProjectedBattleValue',
       DEFAULT_SETTINGS.showProjectedBattleValue,
     ),
+    railWidthRem: clampSidebarWidth('rail', num('railWidthRem', DEFAULT_SETTINGS.railWidthRem)),
+    historyWidthRem: clampSidebarWidth(
+      'history',
+      num('historyWidthRem', DEFAULT_SETTINGS.historyWidthRem),
+    ),
+    historyVisible: bool('historyVisible', DEFAULT_SETTINGS.historyVisible),
   };
 }

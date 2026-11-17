@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import type { BattleOutcome, BattleState } from '../engine';
-  import { heroLabel, m } from '../i18n';
+  import type { BattleState } from '../engine';
+  import { heroLabel, m, outcomeLabel } from '../i18n';
   import { HERO_EMOJI } from './emoji';
   import { summarizeOutcome } from './outcome-block';
 
@@ -31,13 +31,6 @@
 
   const summary = $derived(summarizeOutcome(finalState, fightStartState));
 
-  const outcomeLabel: Record<BattleOutcome, () => string> = {
-    'creature-defeated': m.rail_outcome_creature_defeated,
-    'heroes-defeated': m.rail_outcome_heroes_defeated,
-    withdrawal: m.rail_outcome_withdrawal,
-    aborted: m.rail_outcome_aborted,
-  };
-
   // A fresh autosave id (a new fight ending) reopens the name field rather than leaving a
   // previous fight's "saved" confirmation on screen. The id going to `null` is not one: that is
   // the rename itself succeeding, and the confirmation must stay.
@@ -59,7 +52,7 @@
 </script>
 
 <div class="flex flex-col gap-3">
-  <h2 class="text-lg">{outcomeLabel[summary.outcome]()}</h2>
+  <h2 class="text-lg">{outcomeLabel(summary.outcome)}</h2>
 
   <div class="flex flex-col divide-y divide-(--color-rule) text-sm">
     {#each summary.heroes as row (row.hero)}
@@ -73,13 +66,12 @@
               })
             : m.outcome_block_hero_final({ willpower: row.willpower, strength: row.strength })}
         </span>
+        <span class="nums w-full text-xs text-(--color-ink-soft)">
+          {m.outcome_block_hero_hours({ hours: row.hoursSpent, overtime: row.overtimeSpent })}
+        </span>
       </div>
     {/each}
   </div>
-
-  <p class="nums text-sm text-(--color-ink-soft)">
-    {m.outcome_block_hours_line({ hours: summary.hoursSpent, overtime: summary.overtimeSpent })}
-  </p>
 
   {#if autosaveId !== null && !named}
     <form

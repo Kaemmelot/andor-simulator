@@ -11,6 +11,10 @@ import {
   mode_autopilot,
   mode_odds,
   mode_play,
+  rail_outcome_aborted,
+  rail_outcome_creature_defeated,
+  rail_outcome_heroes_defeated,
+  rail_outcome_withdrawal,
   run_stop_budget,
   run_stop_cap,
   run_stop_ceiling,
@@ -83,6 +87,20 @@ const stopReasonMessage: Record<StopReason, (params: { fights: number }) => stri
 
 export function stopReasonLabel(reason: StopReason, fights: number): string {
   return stopReasonMessage[reason]({ fights });
+}
+
+type BattleOutcomeLike = 'creature-defeated' | 'heroes-defeated' | 'withdrawal' | 'aborted';
+
+const outcomeMessage: Record<BattleOutcomeLike, () => string> = {
+  'creature-defeated': rail_outcome_creature_defeated,
+  'heroes-defeated': rail_outcome_heroes_defeated,
+  withdrawal: rail_outcome_withdrawal,
+  aborted: rail_outcome_aborted,
+};
+
+/** How a battle ended, as a display name. */
+export function outcomeLabel(outcome: BattleOutcomeLike): string {
+  return outcomeMessage[outcome]();
 }
 
 export { HELP_TOPICS, helpBlocks } from './help';

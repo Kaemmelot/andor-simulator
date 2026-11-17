@@ -42,16 +42,26 @@ describe('summarizeOutcome (spec §10.13, ticket 17)', () => {
 
     expect(summary.outcome).toBe('creature-defeated');
     expect(summary.heroes).toEqual([
-      { hero: 'warrior', willpower: 8, strength: 5, knockedOut: false },
+      {
+        hero: 'warrior',
+        willpower: 8,
+        strength: 5,
+        knockedOut: false,
+        hoursSpent: 0,
+        overtimeSpent: 0,
+      },
     ]);
   });
 
-  it('never shows a benched hero as knocked out, whatever his willpower', () => {
+  it('leaves out a hero who never took part in the fight', () => {
     const benched = makeHero({ kind: 'wizard', participating: false, currentWillpower: 3 });
-    const start = makeState({ heroes: [benched] });
-    const final = makeState({ outcome: 'creature-defeated', heroes: [benched] });
+    const start = makeState({ heroes: [makeHero({ kind: 'warrior' }), benched] });
+    const final = makeState({
+      outcome: 'creature-defeated',
+      heroes: [makeHero({ kind: 'warrior' }), benched],
+    });
 
-    expect(summarizeOutcome(final, start).heroes[0]?.knockedOut).toBe(false);
+    expect(summarizeOutcome(final, start).heroes.map((row) => row.hero)).toEqual(['warrior']);
   });
 
   it('shows a knocked-out hero as one — restored to 3 willpower, down a strength point', () => {
@@ -72,7 +82,14 @@ describe('summarizeOutcome (spec §10.13, ticket 17)', () => {
     const summary = summarizeOutcome(final, start);
 
     expect(summary.heroes).toEqual([
-      { hero: 'dwarf', willpower: 3, strength: 5, knockedOut: true },
+      {
+        hero: 'dwarf',
+        willpower: 3,
+        strength: 5,
+        knockedOut: true,
+        hoursSpent: 3,
+        overtimeSpent: 0,
+      },
     ]);
   });
 
@@ -84,11 +101,18 @@ describe('summarizeOutcome (spec §10.13, ticket 17)', () => {
     });
 
     expect(summarizeOutcome(final, start).heroes).toEqual([
-      { hero: 'archer', willpower: 6, strength: 5, knockedOut: false },
+      {
+        hero: 'archer',
+        willpower: 6,
+        strength: 5,
+        knockedOut: false,
+        hoursSpent: 0,
+        overtimeSpent: 0,
+      },
     ]);
   });
 
-  it('sums hours and overtime spent across the whole fight, per hero', () => {
+  it('counts hours and overtime spent across the whole fight, per hero', () => {
     const start = makeState({
       heroes: [
         makeHero({ kind: 'warrior', hours: 7, overtime: 3 }),
@@ -105,7 +129,9 @@ describe('summarizeOutcome (spec §10.13, ticket 17)', () => {
 
     const summary = summarizeOutcome(final, start);
 
-    expect(summary.hoursSpent).toBe(3 + 2);
-    expect(summary.overtimeSpent).toBe(1 + 0);
+    expect(summary.heroes.map((row) => [row.hoursSpent, row.overtimeSpent])).toEqual([
+      [3, 1],
+      [2, 0],
+    ]);
   });
 });

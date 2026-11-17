@@ -33,7 +33,7 @@ export const ITEM_EMOJI = {
 } as const;
 
 /** The history entry's two actions (rename, delete), beside the entry. */
-export const HISTORY_EMOJI = { rename: '✏️', delete: '🗑️' } as const;
+export const HISTORY_EMOJI = { rename: '✏️', delete: '🗑️', column: '🕘' } as const;
 
 /** The per-item lock (spec §4.4) — 🔒 bound against the auto-policy, 🔓 free. */
 export const LOCK_EMOJI = { locked: '🔒', unlocked: '🔓' } as const;

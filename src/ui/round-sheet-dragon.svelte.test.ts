@@ -60,6 +60,7 @@ describe('RoundSheet on a dragon (ticket 21)', () => {
           onReopenRound: vi.fn(),
           onRevertEdit: vi.fn(),
           onNewBattle: vi.fn(),
+          onNextBattle: vi.fn(),
           onNameFight: vi.fn(),
           onAdvance: vi.fn(),
           onAdvanceToEnd: vi.fn(),

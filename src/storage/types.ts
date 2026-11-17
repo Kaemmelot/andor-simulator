@@ -135,4 +135,7 @@ export type SettingKey =
   | 'timeBudgetMs'
   | 'advancedDisclosureOpen'
   | 'showWizardFlipHint'
-  | 'showProjectedBattleValue';
+  | 'showProjectedBattleValue'
+  | 'railWidthRem'
+  | 'historyWidthRem'
+  | 'historyVisible';

@@ -83,6 +83,7 @@ async function mountPlay(opts: { heroes?: HeroState[]; waits?: boolean; seed?: n
         onReopenRound: () => appState.reopenLastRound(),
         onRevertEdit: () => appState.revertEdit(),
         onNewBattle: () => appState.newBattle(),
+        onNextBattle: () => appState.nextBattle(),
         onNameFight: () => Promise.resolve(false),
         onAdvance: () => appState.autopilotStep(),
         onAdvanceToEnd: () => appState.autopilotToEnd(),

@@ -73,6 +73,7 @@
     onReopenRound,
     onRevertEdit,
     onNewBattle,
+    onNextBattle,
     roundInProgress = false,
     roundBroken = false,
     canRevertEdit = false,
@@ -112,6 +113,8 @@
     /** Undoes the edits that left this round unplayable (`roundBroken`). */
     onRevertEdit: () => void;
     onNewBattle: () => void;
+    /** Once the battle has ended: a new one from the heroes as it left them (CONTEXT.md). */
+    onNextBattle: () => void;
     /** Something was answered or overridden in the round being played (`AppState`). */
     roundInProgress?: boolean;
     /** An edit left this round's answers unplayable; the sheet shows a notice instead. */
@@ -785,14 +788,11 @@
             {m.round_sheet_die_train_wait_label()}
             <HelpButton topic="die-train" label={m.round_sheet_die_train_wait_label()} />
           </label>
-          <!-- Hours and overtime paid this round (spec §10.6). Both are counted off the round's own
-             answers, so a leave or a withdrawal answered retroactively takes its hour back with
-             it. -->
+          <!-- Hours and overtime paid this round (spec §10.6), per hero in the rows below: both are
+             counted off the round's own answers, so a leave or a withdrawal answered retroactively
+             takes its hour back with it. -->
           <p class="flex items-center gap-2 text-(--color-ink-soft)">
-            {m.round_sheet_head_hours_line({
-              hours: memory.hoursPaid.size,
-              overtime: memory.overtimePaid.size,
-            })}
+            {m.round_sheet_head_hours_label()}
             <HelpButton topic="hours" label={m.round_sheet_head_hours_label()} />
           </p>
           <p class="flex items-center gap-2 text-(--color-ink-soft)">
@@ -1269,9 +1269,9 @@
         type="button"
         class="selector-tab"
         disabled={!canStartNewBattle}
-        onclick={onNewBattle}
+        onclick={outcomeEnded ? onNextBattle : onNewBattle}
       >
-        {m.new_battle()}
+        {outcomeEnded ? m.next_battle() : m.new_battle()}
       </button>
     </div>
   {/if}

@@ -71,6 +71,7 @@ function mountSheet(props: {
         onReopenRound: vi.fn(),
         onRevertEdit: vi.fn(),
         onNewBattle: vi.fn(),
+        onNextBattle: vi.fn(),
         onNameFight: vi.fn(),
         onAdvance,
         onAdvanceToEnd,

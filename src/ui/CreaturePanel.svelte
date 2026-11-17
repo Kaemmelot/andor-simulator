@@ -7,18 +7,25 @@
     type HeroState,
     type Issue,
     type SetupInputs,
+    effectiveCreatureWillpower,
+    willpowerBand,
   } from '../engine';
   import { m } from '../i18n';
   import {
     applyCreaturePreset,
+    creatureDisplayName,
     creaturePresetLabel,
     effectivePlayerCount,
   } from './creature-presets';
   import { fieldIssue, issueText } from './issue-text';
   import { resizeStack } from './dragon-card';
+  import DiceTable from './DiceTable.svelte';
   import DragonStackEditor from './DragonStackEditor.svelte';
+  import { PANEL_EMOJI } from './emoji';
   import HelpButton from './HelpButton.svelte';
   import NumberField from './NumberField.svelte';
+  import Track from './Track.svelte';
+  import { WILLPOWER_BANDS } from './track';
 
   /**
    * The creature card (spec §13.5): presets, name, note, strength, health, the dice table and the
@@ -74,15 +81,33 @@
     onUpdate((c) => applyCreaturePreset(c, preset, setup.difficulty, playerCount));
   }
 
-  const dieLabel = $derived(creature.dice.die === 'd6' ? m.die_d6() : m.die_black());
-  const diceRows = [
-    { from: 1, to: 6 },
-    { from: 7, to: 13 },
-    { from: 14, to: 20 },
-  ] as const;
+  // A creature's dice are told apart by colour at the table — red, or the large black die.
+  const dieLabel = $derived(creature.dice.die === 'd6' ? m.die_red() : m.die_black());
+  /** What it rolls now, as the engine counts it; `null` where the willpower has no dice row. */
+  const diceCount = $derived(
+    creature.health.unit === 'lives'
+      ? creature.dice.counts[0]
+      : (creature.dice.counts[willpowerBand(effectiveCreatureWillpower(creature))] ?? null),
+  );
+
+  function setWillpower(v: number): void {
+    onUpdate((c) =>
+      c.health.unit === 'willpower' ? { ...c, health: { unit: 'willpower', current: v } } : c,
+    );
+  }
 </script>
 
 <div class="flex flex-col gap-4">
+  <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+    <h2 class="panel-title">
+      <span aria-hidden="true">{PANEL_EMOJI.creature}</span>
+      {creatureDisplayName(creature)}
+    </h2>
+    <span class="dice-chip nums">
+      {diceCount === null ? m.dice_chip_none() : m.dice_count({ count: diceCount, die: dieLabel })}
+    </span>
+  </div>
+
   <div class="flex flex-col gap-1">
     <label for="creature-preset" class="text-sm text-(--color-ink-soft)"
       >{m.creature_panel_preset_label()}</label
@@ -125,16 +150,37 @@
       }}></textarea>
   </label>
 
+  <!-- The strip covers the common range, as on the hero panel; the stepper beside it reaches
+       the legend creatures' strengths (up to 58) and willpower above 20. -->
   <div class="flex flex-col gap-1">
-    <NumberField
+    <Track
+      min={1}
+      max={14}
       value={creature.strength}
-      min={0}
-      max={99}
       label={m.track_strength_label()}
       invalid={strengthIssue !== undefined}
       describedBy={strengthIssue ? 'creature-strength-issue' : undefined}
       onchange={(v) => onUpdate((c) => ({ ...c, strength: v }))}
     />
+    <div class="flex flex-wrap gap-4">
+      <NumberField
+        value={creature.strength}
+        min={0}
+        max={99}
+        label={m.track_strength_label()}
+        invalid={strengthIssue !== undefined}
+        describedBy={strengthIssue ? 'creature-strength-issue' : undefined}
+        onchange={(v) => onUpdate((c) => ({ ...c, strength: v }))}
+      />
+      <NumberField
+        value={creature.strModifier}
+        min={-99}
+        max={99}
+        label={m.modifier_strength_label()}
+        onchange={(v) => onUpdate((c) => ({ ...c, strModifier: v }))}
+        help="modifiers"
+      />
+    </div>
     {#if strengthIssue}
       <p id="creature-strength-issue" class="text-xs text-(--color-wax)">
         {issueText(strengthIssue)}
@@ -144,31 +190,53 @@
 
   <div class="flex flex-col gap-1">
     {#if creature.health.unit === 'willpower'}
-      <NumberField
-        value={creature.health.current}
+      <Track
         min={0}
-        max={99}
+        minSelectable={1}
+        max={20}
+        value={creature.health.current}
         label={m.creature_panel_health_label()}
+        bands={WILLPOWER_BANDS}
         invalid={healthIssue !== undefined}
         describedBy={healthIssue ? 'creature-health-issue' : undefined}
-        onchange={(v) =>
-          onUpdate((c) =>
-            c.health.unit === 'willpower' ? { ...c, health: { unit: 'willpower', current: v } } : c,
-          )}
+        onchange={setWillpower}
       />
-    {:else}
+    {/if}
+    <div class="flex flex-wrap gap-4">
+      {#if creature.health.unit === 'willpower'}
+        <NumberField
+          value={creature.health.current}
+          min={0}
+          max={99}
+          label={m.creature_panel_health_label()}
+          invalid={healthIssue !== undefined}
+          describedBy={healthIssue ? 'creature-health-issue' : undefined}
+          onchange={setWillpower}
+        />
+      {:else}
+        <NumberField
+          value={creature.dragonCards.length}
+          min={1}
+          max={ALL_CARDS.length}
+          label={m.creature_panel_lives_label()}
+          onchange={(v) =>
+            onUpdate((c) => ({
+              ...c,
+              dragonCards: resizeStack(c.dragonCards, ALL_CARDS, v),
+              dragonCardsPinned: false,
+            }))}
+        />
+      {/if}
       <NumberField
-        value={creature.dragonCards.length}
-        min={1}
-        max={ALL_CARDS.length}
-        label={m.creature_panel_lives_label()}
-        onchange={(v) =>
-          onUpdate((c) => ({
-            ...c,
-            dragonCards: resizeStack(c.dragonCards, ALL_CARDS, v),
-            dragonCardsPinned: false,
-          }))}
+        value={creature.wpModifier}
+        min={-99}
+        max={99}
+        label={m.modifier_willpower_label()}
+        onchange={(v) => onUpdate((c) => ({ ...c, wpModifier: v }))}
+        help="modifiers"
       />
+    </div>
+    {#if creature.health.unit === 'lives'}
       <p class="text-xs text-(--color-ink-soft)">{m.creature_panel_lives_note()}</p>
       <p class="text-xs text-(--color-ink-soft)">{m.creature_panel_dragon_note()}</p>
     {/if}
@@ -204,40 +272,6 @@
       <h3 class="text-sm text-(--color-ink-soft)">{m.creature_panel_dice_heading()}</h3>
       <HelpButton topic="dice" label={m.creature_panel_dice_heading()} />
     </div>
-    <table class="nums text-sm">
-      <tbody>
-        {#each diceRows as row, i (i)}
-          <tr>
-            <td class="pr-2">{row.from}-{row.to}</td>
-            <td>
-              {#if creature.dice.counts[i] === null}
-                {m.creature_panel_dice_none()}
-              {:else}
-                {creature.dice.counts[i]} &times; {dieLabel}
-              {/if}
-            </td>
-          </tr>
-        {/each}
-      </tbody>
-    </table>
-  </div>
-
-  <div class="flex flex-wrap gap-4">
-    <NumberField
-      value={creature.strModifier}
-      min={-99}
-      max={99}
-      label={m.modifier_strength_label()}
-      onchange={(v) => onUpdate((c) => ({ ...c, strModifier: v }))}
-      help="modifiers"
-    />
-    <NumberField
-      value={creature.wpModifier}
-      min={-99}
-      max={99}
-      label={m.modifier_willpower_label()}
-      onchange={(v) => onUpdate((c) => ({ ...c, wpModifier: v }))}
-      help="modifiers"
-    />
+    <DiceTable counts={creature.dice.counts} {dieLabel} />
   </div>
 </div>

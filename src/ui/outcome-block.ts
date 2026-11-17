@@ -20,21 +20,21 @@ export interface HeroOutcomeRow {
    * records no "why" flag — have `battle.ts`'s `R7` record knock-outs if that ever matters.
    */
   knockedOut: boolean;
+  /** Spent this fight, read off `HeroState.hours`/`overtime` (spec §5.4's `R1b`). */
+  hoursSpent: number;
+  overtimeSpent: number;
 }
 
 export interface FightOutcomeSummary {
   outcome: BattleOutcome;
+  /** Only the heroes who took part at the start; a benched hero has nothing to report. */
   heroes: HeroOutcomeRow[];
-  /** Total across every hero, win or lose, spent or not — an ordinary hour and an overtime hour
-   *  both come straight out of `HeroState.hours`/`overtime` (spec §5.4's `R1b`). */
-  hoursSpent: number;
-  overtimeSpent: number;
 }
 
 /**
  * Summarises a finished battle for the outcome block: what happened, each hero's final
  * willpower and strength — showing a knocked-out hero *as* one, not as numbers nobody
- * recognises — and the party's total hours and overtime spent this fight.
+ * recognises — and the hours and overtime each spent this fight.
  *
  * `fightStartState` is the fight's own round-0 configuration (`AppState.snapshots[0]`), read for
  * its heroes' starting `hours`/`overtime` only — every other field of it is irrelevant here.
@@ -48,22 +48,20 @@ export function summarizeOutcome(
   }
   const startByKind = new Map(fightStartState.heroes.map((hero) => [hero.kind, hero]));
 
-  let hoursSpent = 0;
-  let overtimeSpent = 0;
-  const heroes: HeroOutcomeRow[] = finalState.heroes.map((hero) => {
+  const heroes: HeroOutcomeRow[] = finalState.heroes.flatMap((hero) => {
     const start = startByKind.get(hero.kind);
-    if (start !== undefined) {
-      hoursSpent += start.hours - hero.hours;
-      overtimeSpent += start.overtime - hero.overtime;
-    }
-    return {
-      hero: hero.kind,
-      willpower: hero.currentWillpower,
-      strength: hero.strength,
-      knockedOut:
-        start?.participating === true && !hero.participating && hero.currentWillpower === 3,
-    };
+    if (start?.participating !== true) return [];
+    return [
+      {
+        hero: hero.kind,
+        willpower: hero.currentWillpower,
+        strength: hero.strength,
+        knockedOut: !hero.participating && hero.currentWillpower === 3,
+        hoursSpent: start.hours - hero.hours,
+        overtimeSpent: start.overtime - hero.overtime,
+      },
+    ];
   });
 
-  return { outcome: finalState.outcome, heroes, hoursSpent, overtimeSpent };
+  return { outcome: finalState.outcome, heroes };
 }

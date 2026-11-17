@@ -690,6 +690,44 @@ describe('stepping (spec §5.4, §14.7)', () => {
     expect(appState.battleState.outcome).not.toBeNull();
   });
 
+  it('starts no run once the battle has ended — the engine cannot step an ended battle', async () => {
+    vi.useFakeTimers();
+    try {
+      const { appState, worker } = await setup();
+      appState.setMode('autopilot');
+      appState.autopilotToEnd();
+      const before = worker.runs.length;
+      await vi.advanceTimersByTimeAsync(DEFAULT_DEBOUNCE_MS + 10);
+      appState.runManual();
+      expect(worker.runs).toHaveLength(before);
+      expect(appState.battleEnded).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('nextBattle starts round 0 from the heroes as the ended battle left them', async () => {
+    const { appState } = await setup();
+    appState.setMode('autopilot');
+    appState.autopilotToEnd();
+    const ended = appState.battleState.heroes;
+    const configCreature = appState.configState.creature;
+    appState.nextBattle();
+    expect(appState.battleState.outcome).toBeNull();
+    expect(appState.battleState.round).toBe(0);
+    expect(appState.snapshots).toEqual([]);
+    expect(appState.battleState.creature).toEqual(configCreature);
+    for (const hero of appState.battleState.heroes) {
+      const last = ended.find((h) => h.kind === hero.kind)!;
+      expect([hero.currentWillpower, hero.strength, hero.hours]).toEqual([
+        last.currentWillpower,
+        last.strength,
+        last.hours,
+      ]);
+    }
+    expect(appState.winChanceTrace).toEqual([]);
+  });
+
   it('autopilotStep keeps the round’s die overrides on its snapshot, as step() does', async () => {
     const { appState } = await setup();
     // Started in `play`, so the round's snapshot is taken before the table overrides a die.
@@ -1244,6 +1282,11 @@ describe('win-chance trace (spec §8.7, ticket 19)', () => {
 
   it('records a point per completed run keyed by round, skips user-stopped runs, and step back drops later rounds', async () => {
     const { appState, worker } = await setup();
+    // Sturdy enough that round 1 cannot end the fight — an ended fight starts no run.
+    appState.editConfig((s) => ({
+      ...s,
+      creature: { ...s.creature, health: { unit: 'willpower', current: 999 } },
+    }));
     appState.setMode('autopilot');
     finishRun(appState, worker, 'user-stopped');
     expect(appState.winChanceTrace).toEqual([]);

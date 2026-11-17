@@ -18,6 +18,13 @@ export interface TrackBand {
 
 /** The colour painted behind `cell`, or `undefined` outside every band (an unbanded track, e.g.
  * strength). */
+/** The printed board's three willpower bands (spec §13.2), shared by heroes and creatures. */
+export const WILLPOWER_BANDS: readonly TrackBand[] = [
+  { upTo: 6, color: 'var(--color-band-lo)' },
+  { upTo: 13, color: 'var(--color-band-mid)' },
+  { upTo: 20, color: 'var(--color-band-hi)' },
+];
+
 export function bandColorForCell(cell: number, bands: readonly TrackBand[]): string | undefined {
   return bands.find((band) => cell <= band.upTo)?.color;
 }

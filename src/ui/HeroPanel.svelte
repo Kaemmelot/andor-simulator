@@ -18,8 +18,10 @@
   import { fieldIssue, issueText } from './issue-text';
   import { HERO_EMOJI, ITEM_EMOJI, LOCK_EMOJI, usePips } from './emoji';
   import HelpButton from './HelpButton.svelte';
+  import DiceTable from './DiceTable.svelte';
   import NumberField from './NumberField.svelte';
   import Track from './Track.svelte';
+  import { WILLPOWER_BANDS } from './track';
 
   /**
    * A single hero's panel (spec §13.4): strength above willpower, hours/overtime/retreat above
@@ -33,13 +35,10 @@
     heroes,
     issues,
     onUpdate,
-    participationLocked = false,
   }: {
     kind: HeroKind;
     heroes: readonly HeroState[];
     issues: readonly Issue[];
-    /** Mid-round, who takes part is fixed (CONTEXT.md: Current values). */
-    participationLocked?: boolean;
     onUpdate: (updater: (heroes: HeroState[]) => HeroState[]) => void;
   } = $props();
 
@@ -59,24 +58,10 @@
   const willpowerIssue = $derived(issueForField('currentWillpower'));
   const helmIssue = $derived(issueForField('helm'));
 
-  const willpowerBands = [
-    { upTo: 6, color: 'var(--color-band-lo)' },
-    { upTo: 13, color: 'var(--color-band-mid)' },
-    { upTo: 20, color: 'var(--color-band-hi)' },
-  ];
-
   function willpowerValueText(value: number): string {
     const count = diceCountForWillpower({ die: 'd6', counts: board.dieCounts }, value);
     return `${m.track_value_of_max({ value, max: 20 })} - ${m.track_dice_note({ count })}`;
   }
-
-  const willpowerLegend = $derived(
-    [
-      m.track_dice_legend_first({ from: 1, to: 6, count: board.dieCounts[0] }),
-      m.track_dice_legend_rest({ from: 7, to: 13, count: board.dieCounts[1] }),
-      m.track_dice_legend_rest({ from: 14, to: 20, count: board.dieCounts[2] }),
-    ].join('  '),
-  );
 
   // Items — emoji + name, never emoji alone (spec §13.4).
   const helmActive = $derived(hero.items.helm && board.helmEffective);
@@ -127,20 +112,7 @@
       <span aria-hidden="true">{HERO_EMOJI[kind]}</span>
       {label}
     </h2>
-    <span class="dice-chip nums">{m.track_dice_note({ count: diceCount })}</span>
-    <span class="grow"></span>
-    <label class="flex items-center gap-2">
-      <input
-        type="checkbox"
-        checked={hero.participating}
-        disabled={participationLocked}
-        onchange={(e) => updateHero((h) => ({ ...h, participating: e.currentTarget.checked }))}
-      />
-      {m.hero_panel_participating()}
-    </label>
-    {#if participationLocked}
-      <span class="text-xs text-(--color-ink-soft)">{m.participation_locked()}</span>
-    {/if}
+    <span class="dice-chip nums">{m.dice_count({ count: diceCount, die: m.die_d6() })}</span>
   </div>
 
   <div class="flex flex-wrap gap-4">
@@ -210,8 +182,8 @@
       value={hero.currentWillpower}
       label={m.track_willpower_label()}
       help="bands"
-      bands={willpowerBands}
-      legend={willpowerLegend}
+      bands={WILLPOWER_BANDS}
+      legend={diceLegend}
       valueText={willpowerValueText}
       invalid={willpowerIssue !== undefined}
       describedBy={willpowerIssue ? `${kind}-willpower-issue` : undefined}
@@ -389,26 +361,11 @@
   </button>
 {/snippet}
 
+{#snippet diceLegend()}
+  <DiceTable counts={board.dieCounts} dieLabel={m.die_d6()} compact />
+{/snippet}
+
 <style>
-  .panel-title {
-    margin: 0;
-    font-family: var(--font-display);
-    font-size: var(--text-xl);
-    color: var(--color-wax);
-  }
-
-  .dice-chip {
-    border: 1px solid var(--color-rule);
-    border-radius: var(--radius);
-    padding: 0.1rem 0.4rem;
-    font-size: var(--text-sm);
-    color: var(--color-ink-soft);
-  }
-
-  .grow {
-    flex: 1;
-  }
-
   .items {
     display: flex;
     flex-wrap: wrap;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, hydrateSettings } from './settings';
+import { DEFAULT_SETTINGS, SIDEBAR_WIDTH_REM, hydrateSettings } from './settings';
 
 describe('hydrateSettings', () => {
   it('falls back to every default when storage returned nothing', () => {
@@ -43,5 +43,15 @@ describe('hydrateSettings', () => {
     expect(hydrateSettings({ theme: 'light' }).theme).toBe('light');
     expect(hydrateSettings({ theme: 'dark' }).theme).toBe('dark');
     expect(hydrateSettings({ theme: 'system' }).theme).toBe('system');
+  });
+
+  it('clamps a stored sidebar width into its allowed range, never below the default', () => {
+    const settings = hydrateSettings({ railWidthRem: 1, historyWidthRem: 1_000 });
+    expect(settings.railWidthRem).toBe(SIDEBAR_WIDTH_REM.rail.min);
+    expect(settings.historyWidthRem).toBe(SIDEBAR_WIDTH_REM.history.max);
+  });
+
+  it('keeps a hidden history hidden', () => {
+    expect(hydrateSettings({ historyVisible: false }).historyVisible).toBe(false);
   });
 });

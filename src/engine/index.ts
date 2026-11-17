@@ -86,7 +86,7 @@ export {
 export { deriveFightSeed } from './rng';
 export type { PrngState } from './rng';
 
-export { diceCountForWillpower } from './dice';
+export { diceCountForWillpower, willpowerBand } from './dice';
 
 // `validate` is UI-facing and is re-exported here because `ui/*` may reach the engine through this
 // file only (spec §2.3, §5.11). This is a barrel re-export and not a dependency: no engine module
