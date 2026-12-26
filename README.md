@@ -2,6 +2,16 @@
 
 A battle simulator for the board game *Legends of Andor*.
 
+This project had multiple purposes:
+- In some cases I want to know my odds before starting a battle in Legends of Andor ;)
+- I wanted to see what would happen if I don't write any code myself in a more complex business domain than the typical "hello world" cases online
+- I wanted to test the skills from Matt Pocock and try out tools like tokensave
+- I want to see what AI cannot do, needs help with or gets wrong to identify better AI guard rails for real projects
+- I want to see if the more expensive AI models produce any kind of meaningful architecture on their own
+- I'm interested to see what Svelte is capable of
+
+This project might not be updated in the future.
+
 ## Game rules
 
 The rules this simulator implements are documented in [`GAME_RULES.md`](GAME_RULES.md). It is the
