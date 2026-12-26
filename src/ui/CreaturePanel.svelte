@@ -109,9 +109,9 @@
   </div>
 
   <div class="flex flex-col gap-1">
-    <label for="creature-preset" class="text-sm text-(--color-ink-soft)"
-      >{m.creature_panel_preset_label()}</label
-    >
+    <label for="creature-preset" class="text-sm text-(--color-ink-soft)">
+      {m.creature_panel_preset_label()}
+    </label>
     <select
       id="creature-preset"
       class="native-select"

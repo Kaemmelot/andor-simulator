@@ -24,7 +24,7 @@
 <table class="nums {compact ? 'text-xs text-(--color-ink-soft)' : 'text-sm'}">
   <tbody>
     {#each rows as row, i (i)}
-      {@const count = counts[i] ?? null}
+      {const count = $derived(counts[i] ?? null)}
       <tr>
         <td class="pr-2">{row.from}-{row.to}</td>
         <td>

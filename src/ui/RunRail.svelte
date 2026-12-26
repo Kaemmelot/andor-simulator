@@ -192,7 +192,7 @@
     {:else if report === null}
       <p class="text-(--color-ink-soft)">{m.rail_no_run_yet()}</p>
     {:else}
-      {@const win = formatPercentEstimate(report.winChance)}
+      {const win = $derived(formatPercentEstimate(report.winChance))}
       <!-- Only the figure dims while stale: the label's `?` opens a modal, and a modal drawn inside
            an `opacity` ancestor would be see-through too. -->
       <h3 class="flex items-center gap-2 text-sm text-(--color-ink-soft)">
@@ -249,18 +249,18 @@
           <summary class="cursor-pointer pr-8 text-sm">{m.rail_table_toggle()}</summary>
           {@render heroTable()}
         </details>
-        <span class="help-on-summary"
-          ><HelpButton topic="hero-table" label={m.rail_table_toggle()} /></span
-        >
+        <span class="help-on-summary">
+          <HelpButton topic="hero-table" label={m.rail_table_toggle()} />
+        </span>
       </div>
       <div class="relative lg:hidden">
         <details>
           <summary class="cursor-pointer pr-8 text-sm">{m.rail_table_toggle()}</summary>
           {@render heroTable()}
         </details>
-        <span class="help-on-summary"
-          ><HelpButton topic="hero-table" label={m.rail_table_toggle()} /></span
-        >
+        <span class="help-on-summary">
+          <HelpButton topic="hero-table" label={m.rail_table_toggle()} />
+        </span>
       </div>
 
       {#if isDragonFight}
@@ -297,9 +297,9 @@
             </label>
           </div>
         </details>
-        <span class="help-on-summary"
-          ><HelpButton topic="histogram" label={m.rail_histogram_toggle()} /></span
-        >
+        <span class="help-on-summary">
+          <HelpButton topic="histogram" label={m.rail_histogram_toggle()} />
+        </span>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
@@ -360,7 +360,7 @@
 {/snippet}
 
 {#snippet bar(label: string, estimate: Estimate, win: boolean = false)}
-  {@const formatted = formatPercentEstimate(estimate)}
+  {const formatted = $derived(formatPercentEstimate(estimate))}
   <!-- Two lines, not the prototype's single `label | track | value` row: that row needs a fixed
        label column, and at 24 px text in an 18 rem rail a fixed column either truncates the label
        (which §13.4 forbids) or squeezes the track to nothing. The label and the number share the
@@ -378,13 +378,13 @@
 {/snippet}
 
 {#snippet pct(estimate: Estimate, halfWidthClass: string = '')}
-  {@const formatted = formatPercentEstimate(estimate)}
+  {const formatted = $derived(formatPercentEstimate(estimate))}
   {formatted.value}%
   <span class="text-(--color-ink-soft) {halfWidthClass}">&plusmn; {formatted.halfWidth}</span>
 {/snippet}
 
 {#snippet mean(estimate: Estimate)}
-  {@const formatted = formatMeanEstimate(estimate)}
+  {const formatted = $derived(formatMeanEstimate(estimate))}
   {formatted.value} <span class="text-(--color-ink-soft)">&plusmn; {formatted.halfWidth}</span>
 {/snippet}
 

@@ -259,9 +259,9 @@
   </div>
 
   <div class="flex flex-col gap-1">
-    <label for="settings-locale" class="text-sm text-(--color-ink-soft)"
-      >{m.settings_locale_label()}</label
-    >
+    <label for="settings-locale" class="text-sm text-(--color-ink-soft)">
+      {m.settings_locale_label()}
+    </label>
     <select
       id="settings-locale"
       class="native-select"
@@ -274,9 +274,9 @@
   </div>
 
   <div class="flex flex-col gap-1">
-    <label for="settings-theme" class="text-sm text-(--color-ink-soft)"
-      >{m.settings_theme_label()}</label
-    >
+    <label for="settings-theme" class="text-sm text-(--color-ink-soft)">
+      {m.settings_theme_label()}
+    </label>
     <select
       id="settings-theme"
       class="native-select"
@@ -290,9 +290,9 @@
   </div>
 
   <div class="flex flex-col gap-1">
-    <label for="settings-text-size" class="text-sm text-(--color-ink-soft)"
-      >{m.settings_text_size_label()}</label
-    >
+    <label for="settings-text-size" class="text-sm text-(--color-ink-soft)">
+      {m.settings_text_size_label()}
+    </label>
     <select
       id="settings-text-size"
       class="native-select"

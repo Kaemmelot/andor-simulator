@@ -144,7 +144,7 @@
     {#each rows as row, rowIndex (rowIndex)}
       <div class="track-row">
         {#each row as cell (cell)}
-          {@const selectable = cell >= minSelectable}
+          {const selectable = $derived(cell >= minSelectable)}
           <div
             class="track-cell"
             class:current={cell === value}

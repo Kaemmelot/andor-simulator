@@ -43,9 +43,11 @@
   </h3>
   <div class="grid grid-cols-[auto_auto_1fr_auto] items-center gap-x-3 gap-y-1 text-sm [&>*]:py-1">
     {#each past.rows as row (row.hero)}
-      {@const heroState = past.heroes.find((h) => h.kind === row.hero)}
-      {@const mods = heroState === undefined ? null : modifierText(heroState, past.progress)}
-      {@const dice = dieTrainReveal(past.progress, row.hero, [])}
+      {const heroState = $derived(past.heroes.find((h) => h.kind === row.hero))}
+      {const mods = $derived(
+        heroState === undefined ? null : modifierText(heroState, past.progress),
+      )}
+      {const dice = $derived(dieTrainReveal(past.progress, row.hero, []))}
       <span>{HERO_EMOJI[row.hero]} {heroLabel(row.hero)}</span>
       <span class="nums text-xs">{dice === null ? '' : dice.map((d) => d.natural).join(', ')}</span>
       <span class="text-xs text-(--color-ink-soft)">

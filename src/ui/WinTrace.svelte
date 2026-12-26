@@ -36,7 +36,7 @@
 </script>
 
 {#if trace.length >= MIN_TRACE_POINTS}
-  {@const last = dots.at(-1)!}
+  {const last = $derived(dots.at(-1)!)}
   <h3 class="flex items-center gap-2 text-sm text-(--color-ink-soft)">
     {m.rail_trace_heading()}
     <HelpButton topic="trace" label={m.rail_trace_heading()} />
@@ -60,21 +60,23 @@
             stroke="var(--color-rule)"
             stroke-dasharray={line.value === 0.5 ? undefined : '2 2'}
           />
-          <text x={PLOT_LEFT - 4} y={line.y} text-anchor="end" dominant-baseline="middle"
-            >{line.label}</text
-          >
+          <text x={PLOT_LEFT - 4} y={line.y} text-anchor="end" dominant-baseline="middle">
+            {line.label}
+          </text>
         {/each}
         {#each roundLabels as roundLabel (roundLabel.round)}
           <text
             x={roundLabel.x}
             y={TRACE_HEIGHT - 3}
             text-anchor="middle"
-            fill="var(--color-ink-soft)">{roundLabel.round}</text
+            fill="var(--color-ink-soft)"
           >
+            {roundLabel.round}
+          </text>
         {/each}
-        <text x={last.x + last.r + 3} y={last.y} dominant-baseline="middle" font-weight="bold"
-          >{traceLabelParts(trace).current}</text
-        >
+        <text x={last.x + last.r + 3} y={last.y} dominant-baseline="middle" font-weight="bold">
+          {traceLabelParts(trace).current}
+        </text>
       </g>
       {#each dots as dot, i (trace[i]!.round)}
         <circle cx={dot.x} cy={dot.y} r={dot.r} fill="currentColor" />

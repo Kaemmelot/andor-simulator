@@ -140,13 +140,13 @@
     onfinalize={handleFinalize}
   >
     {#each items as item, index (item.id)}
-      {@const chip = chipFor(item.id)}
+      {const chip = $derived(chipFor(item.id))}
       <!-- The placeholder is a full chip, not an empty box: `svelte-dnd-action` morphs the
            floating dragged element to match the shadow placeholder's measured size, so an empty
            `<div>` here collapsed the thing under the finger to its own padding and the hero's
            name spilled out of it. Same content, same grid cell, `visibility: hidden`. -->
-      {@const ghost = item[SHADOW_ITEM_MARKER_PROPERTY_NAME] === true}
-      {@const hero = heroes.find((h) => h.kind === item.id)}
+      {const ghost = $derived(item[SHADOW_ITEM_MARKER_PROPERTY_NAME] === true)}
+      {const hero = $derived(heroes.find((h) => h.kind === item.id))}
       <!-- The checkbox is a sibling of the chip's button, never inside it: a control inside a
            button is invalid and its press would also select the chip. -->
       <div class="cell">

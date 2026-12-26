@@ -79,7 +79,7 @@
 
   <ul class="flex flex-col gap-2">
     {#each shown as entry (entry.id)}
-      {@const win = entry.winChance === null ? null : formatPercent(entry.winChance)}
+      {const win = $derived(entry.winChance === null ? null : formatPercent(entry.winChance))}
       <li class="flex flex-col gap-1">
         <div class="flex items-stretch gap-1">
           <button

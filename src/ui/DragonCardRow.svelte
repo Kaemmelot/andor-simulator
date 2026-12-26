@@ -184,7 +184,7 @@
         aria-label={m.dragon_card_heading()}
       >
         {#each point.effects as branch, index (index)}
-          {@const forced = point.forcedOption === index}
+          {const forced = $derived(point.forcedOption === index)}
           <label class="flex items-center gap-2">
             <input
               type="radio"
@@ -194,9 +194,9 @@
               onchange={() => (draft = selectOption(point, draft, index as 0 | 1))}
             />
             <span>{EFFECT_EMOJI[branch.kind]} {effectText(branch)}</span>
-            {#if forced}<span class="text-xs text-(--color-ink-soft)"
-                >({m.dragon_card_forced()})</span
-              >{/if}
+            {#if forced}<span class="text-xs text-(--color-ink-soft)">
+                ({m.dragon_card_forced()})
+              </span>{/if}
           </label>
         {/each}
       </div>
@@ -213,8 +213,10 @@
                 class="selector-tab"
                 aria-label={m.dragon_card_amount_less({ hero: heroLabel(hero.kind) })}
                 disabled={amountOf(hero.kind) === 0}
-                onclick={() => (draft = bumpAmount(draft, hero.kind, -1))}>-</button
+                onclick={() => (draft = bumpAmount(draft, hero.kind, -1))}
               >
+                -
+              </button>
               <span class="nums" aria-live="polite">{amountOf(hero.kind)}</span>
               <button
                 type="button"
@@ -222,8 +224,10 @@
                 aria-label={m.dragon_card_amount_more({ hero: heroLabel(hero.kind) })}
                 disabled={amountOf(hero.kind) >= capacityOf(effect, hero) ||
                   (progress !== null && progress.have >= (progress.need ?? 0))}
-                onclick={() => (draft = bumpAmount(draft, hero.kind, 1))}>+</button
+                onclick={() => (draft = bumpAmount(draft, hero.kind, 1))}
               >
+                +
+              </button>
             </div>
           {/each}
         {:else if effect.kind === 'loseItem' || effect.kind === 'exchangeItemForStrength'}

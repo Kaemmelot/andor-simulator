@@ -307,17 +307,17 @@
 {#if appState === null}
   <p class="p-6">{m.app_loading()}</p>
 {:else}
-  {@const state = appState}
-  {@const editable = editableState}
-  {@const hasRoundSheet = state.mode !== 'odds'}
-  {@const showingRoundSheet = hasRoundSheet && tab === 'rounds'}
+  {const state = $derived(appState)}
+  {const editable = $derived(editableState)}
+  {const hasRoundSheet = $derived(state.mode !== 'odds')}
+  {const showingRoundSheet = $derived(hasRoundSheet && tab === 'rounds')}
   <!-- The two side columns are sized in `rem`, never in `px`: `html { font-size }` *is* the
        text-size setting (spec §13.8), so a `280px` rail keeps its width while everything inside it
        grows, and at 21/24 px every label in the rail wrapped. In `rem` the three columns scale
        with the type. -->
-  {@const railRem = dragWidth.rail ?? state.settings.railWidthRem}
-  {@const historyRem = dragWidth.history ?? state.settings.historyWidthRem}
-  {@const historyShown = state.settings.historyVisible}
+  {const railRem = $derived(dragWidth.rail ?? state.settings.railWidthRem)}
+  {const historyRem = $derived(dragWidth.history ?? state.settings.historyWidthRem)}
+  {const historyShown = $derived(state.settings.historyVisible)}
   <!-- Full width: the theme resets Tailwind's `--container-*` scale, so there is no page cap. The
        handles are grid columns of their own in what used to be the 1.5 rem gap. -->
   <main
@@ -491,7 +491,7 @@
       {#if !showingRoundSheet && openPanel !== null && editable !== null}
         <div class="panel p-4">
           {#if openPanel.startsWith('hero:')}
-            {@const kind = openPanel.slice(5) as HeroKind}
+            {const kind = $derived(openPanel.slice(5) as HeroKind)}
             <HeroPanel
               {kind}
               heroes={editable.heroes}

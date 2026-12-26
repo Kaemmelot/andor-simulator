@@ -304,7 +304,7 @@
            hero's panel, each chip naming the hero who holds it otherwise" (spec §13.4). The chips
            this hero holds are simply the ones that are *on*; pressing one puts it back down. -->
       {#each herbSlots as slot (slot.id)}
-        {@const held = slot.holder === kind}
+        {const held = $derived(slot.holder === kind)}
         <div class="item" class:off={!held} class:locked={held && slot.locked}>
           <button
             type="button"

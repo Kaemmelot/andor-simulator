@@ -806,7 +806,7 @@
           <div class="head-rows">
             <div class="head-grid">
               {#each roundHeroes.filter((h) => h.participating) as hero (hero.kind)}
-                {@const mods = modifierText(hero, progress)}
+                {const mods = $derived(modifierText(hero, progress))}
                 <div class="head-row">
                   <span>{HERO_EMOJI[hero.kind]} {heroLabel(hero.kind)}</span>
                   <span class="text-xs text-(--color-ink-soft)">
@@ -860,7 +860,7 @@
       groupIndex: number,
       onChoose: (value: number) => void,
     )}
-      {@const values = legalDieValues(die)}
+      {const values = $derived(legalDieValues(die))}
       <div
         role="radiogroup"
         aria-label={groupLabel}
@@ -901,7 +901,7 @@
       on: Answer['value'],
       off: Answer['value'],
     )}
-      {@const pressed = sameValue(answeredValue(id, hero), on)}
+      {const pressed = $derived(sameValue(answeredValue(id, hero), on))}
       <button
         type="button"
         class="item-toggle"
@@ -924,7 +924,7 @@
     <!-- The sheet (spec §10.2): one row per participating hero, the creature last. -->
     <div class="flex flex-col divide-y divide-(--color-rule)">
       {#each rows as row (row.hero)}
-        {@const cd = currentDecision}
+        {const cd = $derived(currentDecision)}
         <div
           class="flex flex-wrap items-center justify-between gap-2 py-2"
           aria-current={row.state === 'current' ? 'step' : undefined}
@@ -953,8 +953,8 @@
           </span>
         </div>
         {#if !inert && row.state === 'current' && cd?.id === 'DP-ARCHER-STOP' && cd.hero === row.hero}
-          {@const archerDrawIndex = cd.roundProgress.drawIndex - 1}
-          {@const archerOverride = battleState.roundDieOverrides[archerDrawIndex] ?? null}
+          {const archerDrawIndex = $derived(cd.roundProgress.drawIndex - 1)}
+          {const archerOverride = $derived(battleState.roundDieOverrides[archerDrawIndex] ?? null)}
           <div class="flex flex-wrap items-center gap-2 py-2 pl-4 text-sm">
             {@render dieChips(
               'd6',
@@ -987,12 +987,14 @@
           </div>
         {/if}
         {#if revealHero === row.hero && revealDice !== null}
-          {@const die = revealDice[revealCursor]}
-          {@const groupLabel = m.round_sheet_die_train_group_label({
-            hero: heroLabel(row.hero),
-            index: revealCursor + 1,
-            count: revealDice.length,
-          })}
+          {const die = $derived(revealDice[revealCursor])}
+          {const groupLabel = $derived(
+            m.round_sheet_die_train_group_label({
+              hero: heroLabel(row.hero),
+              index: revealCursor + 1,
+              count: revealDice.length,
+            }),
+          )}
           {#if die !== undefined}
             <div class="flex flex-wrap items-center gap-2 py-2 pl-4 text-sm">
               <span class="text-(--color-ink-soft)">{groupLabel}</span>
@@ -1007,7 +1009,7 @@
           {/if}
         {/if}
         {#if revealHero !== row.hero && row.state === 'done'}
-          {@const landedDice = revealDiceFor(row.hero)}
+          {const landedDice = $derived(revealDiceFor(row.hero))}
           {#if landedDice !== null && landedDice.length > 0}
             <!-- Tap-to-edit (spec §10.3, §10.7's "tapping any die starts the train from there"):
                every landed die stays a tap target for the rest of the round, whether or not the
@@ -1040,7 +1042,7 @@
            only appears once `findRowDecision` confirms the round has actually reached it this
            round; there is nothing to answer before then (spec §10.6's "which hero rolls next
            needs no UI" does not extend to answering a decision the round has not yielded yet). -->
-        {@const runestone = findRowDecision(rowDecision('DP-RUNESTONE', row.hero))}
+        {const runestone = $derived(findRowDecision(rowDecision('DP-RUNESTONE', row.hero)))}
         {#if runestone !== null && row.state !== 'not-started'}
           <div class="flex flex-wrap items-center gap-2 py-1 pl-4 text-xs">
             {@render toggle(
@@ -1055,7 +1057,7 @@
             <HelpButton topic="runestones" label={m.item_rune_stones()} />
           </div>
         {/if}
-        {@const brew = findRowDecision(rowDecision('DP-BREW', row.hero))}
+        {const brew = $derived(findRowDecision(rowDecision('DP-BREW', row.hero)))}
         {#if brew?.id === 'DP-BREW' && row.state === 'done'}
           <div class="flex flex-col gap-1 py-1 pl-4 text-xs">
             <div class="flex flex-wrap items-center gap-2">
@@ -1077,7 +1079,7 @@
             <p role="note" class="text-(--color-ink-soft)">{m.round_sheet_rules_remark_brew()}</p>
           </div>
         {/if}
-        {@const herb = findRowDecision(rowDecision('DP-HERB', row.hero))}
+        {const herb = $derived(findRowDecision(rowDecision('DP-HERB', row.hero)))}
         {#if herb?.id === 'DP-HERB' && row.state === 'done'}
           <div class="flex flex-wrap items-center gap-2 py-1 pl-4 text-xs">
             {#each herb.availableTokens as token (token.tokenIndex)}
@@ -1094,7 +1096,7 @@
             <HelpButton topic="herb" label={m.item_herb()} />
           </div>
         {/if}
-        {@const shield = findRowDecision(rowDecision('DP-SHIELD', row.hero))}
+        {const shield = $derived(findRowDecision(rowDecision('DP-SHIELD', row.hero)))}
         {#if shield?.id === 'DP-SHIELD' && row.state === 'done'}
           <div class="flex flex-wrap items-center gap-2 py-1 pl-4 text-xs">
             <span class="nums">{shield.lossIfUnshielded}</span>
@@ -1110,7 +1112,7 @@
             <HelpButton topic="shield" label={m.item_shield()} />
           </div>
         {/if}
-        {@const flip = findRowDecision(rowDecision('DP-WIZARD-FLIP', row.hero))}
+        {const flip = $derived(findRowDecision(rowDecision('DP-WIZARD-FLIP', row.hero)))}
         {#if flip?.id === 'DP-WIZARD-FLIP' && row.state === 'done'}
           <div class="flex flex-wrap items-center gap-2 py-1 pl-4 text-xs">
             {#each flip.keptDice as face, dieIndex (dieIndex)}
@@ -1125,7 +1127,7 @@
               )}
             {/each}
             {#if showWizardFlipHint}
-              {@const threshold = wizardFlipThreshold(flip).threshold}
+              {const threshold = $derived(wizardFlipThreshold(flip).threshold)}
               <span class="nums text-(--color-ink-soft)">
                 {m.round_sheet_wizard_flip_hint({ value: threshold.toFixed(2) })}
               </span>
@@ -1142,13 +1144,17 @@
         </span>
       </div>
       {#if creatureDice !== null && creatureDice.length > 0}
-        {@const creatureDie = creatureCursor === null ? undefined : creatureDice[creatureCursor]}
+        {const creatureDie = $derived(
+          creatureCursor === null ? undefined : creatureDice[creatureCursor],
+        )}
         {#if creatureDie !== undefined && creatureCursor !== null}
-          {@const groupLabel = m.round_sheet_die_train_group_label({
-            hero: m.panel_creature(),
-            index: creatureCursor + 1,
-            count: creatureDice.length,
-          })}
+          {const groupLabel = $derived(
+            m.round_sheet_die_train_group_label({
+              hero: m.panel_creature(),
+              index: creatureCursor + 1,
+              count: creatureDice.length,
+            }),
+          )}
           <div class="flex flex-wrap items-center gap-2 py-2 pl-4 text-sm">
             <span class="text-(--color-ink-soft)">{groupLabel}</span>
             {@render dieChips(
@@ -1226,7 +1232,7 @@
        the right. Step back is unbounded (CONTEXT.md): to this round's start while it is under
        way or held for `Apply`, otherwise a whole round. -->
   {#if viewRound === null && !roundBroken}
-    {@const canStepBack = roundInProgress || frozen !== null || snapshots.length > 0}
+    {const canStepBack = $derived(roundInProgress || frozen !== null || snapshots.length > 0)}
     <div class="flex flex-wrap items-center gap-2">
       {#if outcomeEnded}
         <!-- nothing forward once the battle has ended -->
